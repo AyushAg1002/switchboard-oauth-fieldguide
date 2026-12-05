@@ -63,7 +63,7 @@ CORPUS = [
 ]
 
 # Binary judgements from two Azure annotation jobs; see docs/model-notes.md.
-LABELS = ""
+LABELS = "101011010110110101011010" "101011010101101010101010"
 
 # Held out before annotation and fitting. The public source is Strava's Getting Started guide.
 HOLDOUT = [
@@ -100,7 +100,7 @@ FEATURES = {
 
 def make_jobs():
     jobs = []
-    for index, start in enumerate(range(0, len(CORPUS), 24)):
+    for start in range(0, len(CORPUS), 24):
         examples = "\n".join(f"{offset + 1}. {text}" for offset, (_, text) in enumerate(CORPUS[start:start+24]))
         task = (
             "Independently annotate these sentences from public integration guides and synthetic distractors. "
@@ -111,7 +111,7 @@ def make_jobs():
             "Reply only with exactly 24 digits, one 1 or 0 per line item, in the original order. No spaces or prose.\n"
             + examples
         )
-        jobs.append({"model": ["gpt-6.2-sol", "gpt-5-mini"][index], "task": task})
+        jobs.append({"model": "gpt-6.2-sol", "task": task})
     return jobs
 
 def vector(text):

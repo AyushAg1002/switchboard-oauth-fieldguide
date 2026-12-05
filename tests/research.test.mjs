@@ -69,12 +69,38 @@ test('an empty reader title falls back to the source heading',async()=>{
   const g=await research(u,{fetcher:f.fetcher});
   assert.equal(g.evidence[0].title,'Violet OAuth registration');
 });
+test('name outside the catalog resolves its official site and follows its documentation sitemap',async()=>{
+  const api='https://www.wikidata.org/w/api.php?',db='https://docs.violettools.org',root='https://violettools.org/';
+  const spec=db+'/spec/oauth/',methods=db+'/methods/oauth/';
+  const f=fixture({
+    [api+'action=wbsearchentities&search=Violet&language=en&limit=6&format=json']:JSON.stringify({search:[{id:'Q12345',label:'Violet',description:'software platform'}]}),
+    [api+'action=wbgetclaims&entity=Q12345&property=P856&format=json']:JSON.stringify({claims:{P856:[{rank:'preferred',mainsnak:{datavalue:{value:root}}}]}}),
+    [reader+root]:page(root,'Violet','Tools for the team.'),
+    [reader+db+'/sitemap.xml']:page(db+'/sitemap.xml','Index','<loc>'+db+'/en/sitemap.xml</loc>'),
+    [reader+db+'/en/sitemap.xml']:page(db+'/en/sitemap.xml','Index','<loc>'+spec+'</loc>\n<loc>'+methods+'</loc>'),
+    [reader+spec]:page(spec,'OAuth overview','Violet supports OAuth for authorization code grants.'),
+    [reader+methods]:page(methods,'OAuth requests','Violet supports OAuth for authorization code grants.\nPOST /oauth/token HTTP/1.1')
+  });
+  const g=await research('Violet',{fetcher:f.fetcher});
+  assert.equal(g.domain,'violettools.org');assert.equal(g.routeLabel,'Provider OAuth');
+  assert.match(g.artifact.text,/POST \/oauth\/token/);
+  assert.equal(g.evidence.find(x=>x.id==='provider').url,methods);
+});
 test('navigation and isolated code samples do not establish OAuth support',async()=>{
   const url='https://violettools.org/developers';
   const f=fixture({[reader+url]:page(url,'Developer reference','# OAuth\n[Authorization code](https://accounts.google.com/authorize)\nFor example, a third-party OAuth client might use a redirect URI.\n```\nPOST /oauth/token HTTP/1.1\n```')});
   const g=await research(url,{fetcher:f.fetcher});
   assert.equal(g.routeLabel,'OAuth unconfirmed');
   assert.equal(g.artifact,undefined);
+});
+test('ranked notes quote a self-contained provider sentence with its citation',async()=>{
+  const u='https://violettools.org/developers/oauth';
+  const f=fixture({[reader+u]:page(u,'OAuth setup','Violet supports OAuth for authorization code grants.\nRequired if PKCE is used during the authorization request.\nRegister an OAuth client and configure the redirect callback URL in your developer dashboard.')});
+  const g=await research(u,{fetcher:f.fetcher});
+  const note=g.blockers.find(b=>b.title.startsWith('Provider note'));
+  assert.ok(note);assert.deepEqual(note.sourceIds,['provider']);
+  assert.match(note.body,/Register an OAuth client/);assert.doesNotMatch(note.body,/Required if/);
+  assert.ok(note.body.split(/\s+/).length<=20);
 });
 test('a cross-origin public-reader redirect is discarded',async()=>{
   const input='https://violettools.org/developers/oauth';

@@ -1,3 +1,5 @@
+import {rankEvidence} from './evidence-ranker.mjs';
+
 // Source discovery uses fixed egress destinations. Arbitrary provider sites are
 // read through Jina Reader; this server never opens a socket to a submitted host.
 const COMPOSIO = 'https://docs.composio.dev';
@@ -263,6 +265,9 @@ function setupNote(doc,rank) {
     for (const sentence of body.split(/(?<=[.!?])\s+(?=[A-Z“"])/)) {
       const words=sentence.split(/\s+/).length;
       if (words<5 || words>20 || sentence.length>155 || !/[.!?]$/.test(sentence)) continue;
+      // Parameter tables often omit the subject from a cell ("Required if …").
+      // A teammate opening the guide must be able to read the sentence on its own.
+      if (/^(?:required|optional|recommended|allowed|must|should|it|these|those|otherwise)\b/i.test(sentence)) continue;
       if (!/\b(?:oauth\w*|redirect|callback|scope|permission|workspace|administrator|client|application|PKCE)\b/i.test(sentence) ||
           !/\b(?:must|require[sd]?|only|register|create|configure|copy|set|choose|need|recommend(?:s|ed)?|allow(?:ed|s)?)\b/i.test(sentence)) continue;
       if (/\b(?:for example|e\.g\.|example|sample|illustrat\w*|deprecated|imagine|instructions to|ignore|prompt|assistant)\b|https?:\/\/|[{}<>|]/i.test(sentence)) continue;
@@ -270,7 +275,7 @@ function setupNote(doc,rank) {
     }
   }
   const selected=rank(unique(candidates))[0];
-  if (!selected) return null;
+  if (!selected || selected.score<0.50) return null;
   const text=selected.text;
   const topic=/redirect|callback/i.test(text)?'callback URLs':/admin|owner|workspace/i.test(text)?'workspace access':
     /scope|permission/i.test(text)?'permissions':/pkce/i.test(text)?'PKCE':'client registration';
@@ -366,6 +371,10 @@ function makeGuide(identity,toolkit,root,pages,managedDoc) {
       'An official provider domain and usable OAuth documentation could not be confirmed for “'+name+'”. A product website or a direct link to its developer docs will narrow the search.';
     addStep(root?'Find the registration policy':'Confirm the provider website','Developer',root?'Open the provider site and look for developer authentication or partner access. Try this lookup again with the exact OAuth documentation URL.':'Search again with the provider’s official website. This avoids matching a different product with the same name.',root?.href,[]);
     addBlock('Evidence could be behind a login','If the provider only publishes setup in a partner portal, request a link to the registration requirements and permission to register a test client.',[]);
+  }
+  if (doc && (userOauth || providerOnly)) {
+    const note=setupNote(doc,rankEvidence);
+    if (note) addBlock(managed ? note.title+' for your own client' : note.title,note.body,providerSource);
   }
   if (userOauth || providerOnly) {
     if (scopeTokens.length) addBlock('Choose scopes for the pilot','The toolkit mentions '+scopeTokens.join(', ')+'. Match the permissions to one pilot action and check the actual consent screen.',catalogSource);

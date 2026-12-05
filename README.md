@@ -25,7 +25,7 @@ Open http://127.0.0.1:4173. Run `npm test` for the regression suite and `npm run
 
 ## How live research works
 
-`core/research.mjs` reads the current Composio catalog, resolves the provider and follows official public developer documents through a public document reader. Discovery has request, byte and time limits. Unconfirmed providers produce a guide with the specific unanswered question and a next action. The same schema supports a larger reviewed library.
+`core/research.mjs` reads the current Composio catalog, resolves the provider and follows official public developer documents through a public document reader. Discovery has request, byte and time limits. Unconfirmed providers produce a guide with the specific unanswered question and a next action. An interpretable sentence ranker, trained with Azure Sol labels, prioritizes short setup instructions from newly fetched provider documentation. Its weights run locally inside the public service. The same schema supports a larger reviewed library. See [model notes](docs/model-notes.md) for the small training and holdout experiment.
 
 `core/synthesis.mjs` optionally uses Azure to select and order existing sourced actions. It cannot introduce new claims, links or approval estimates. Local operators can supply `FIELDGUIDE_AZURE_ENDPOINT`, `FIELDGUIDE_AZURE_KEY`, `FIELDGUIDE_AZURE_MODEL` and `FIELDGUIDE_CALL_LIMIT` through the process environment. The local default is eight reserved calls per server process. Zero disables calls. Public deployment can research without these credentials.
 

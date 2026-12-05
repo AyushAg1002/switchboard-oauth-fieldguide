@@ -1,0 +1,86 @@
+{
+  "version": 1,
+  "bias": -0.8478878,
+  "features": [
+    {
+      "name": "instruction",
+      "pattern": "\\b(?:create|enter|enable|choose|collect|use|select|configure|ask|submit|add|set|check|confirm|include|test|register|request|generate|verify|copy|ensure|install)\\b",
+      "weight": 1.2148741
+    },
+    {
+      "name": "requirement",
+      "pattern": "\\b(?:must|needs?|requires?|required|mandatory|permanent|cannot|only|limited|exact|eligible)\\b",
+      "weight": 1.0163303
+    },
+    {
+      "name": "stage",
+      "pattern": "\\b(?:before|after|until|when|while|first|once|prior to)\\b",
+      "weight": 0.8291586
+    },
+    {
+      "name": "client_setup",
+      "pattern": "\\b(?:client|registration|register|registering|developer portal|api settings|auth config|dashboard)\\b",
+      "weight": 0.2154401
+    },
+    {
+      "name": "permission",
+      "pattern": "\\b(?:scope|scopes|permissions?|access|read|write|consent)\\b",
+      "weight": 0.1084108
+    },
+    {
+      "name": "callback",
+      "pattern": "\\b(?:redirect|callback|uri|url|pkce|challenge)\\b",
+      "weight": 0.3318205
+    },
+    {
+      "name": "gatekeeper",
+      "pattern": "\\b(?:owners?|admins?|administrators?|manager|merchant|customer|athlete|partner|reviewer)\\b",
+      "weight": 0.2611246
+    },
+    {
+      "name": "review",
+      "pattern": "\\b(?:approvals?|approve|reviews?|audits?|assessment|allowlist|verification|subscription|subscriber|paid|invitation)\\b",
+      "weight": 0.1741311
+    },
+    {
+      "name": "pilot",
+      "pattern": "\\b(?:pilot|testing|test|trial|quota|limited|limit|sandbox|external|per-file|single)\\b",
+      "weight": 0.569027
+    },
+    {
+      "name": "specific_place",
+      "pattern": "\\b(?:settings|project|workspace|store|marketplace|portal|console|organi[sz]ation)\\b",
+      "weight": 0.7626011
+    },
+    {
+      "name": "specific_object",
+      "pattern": "\\b(?:domain|addresses|audience|named|method|screen|identity|installation|distribution|credentials|token|account)\\b",
+      "weight": 0.4533168
+    },
+    {
+      "name": "practical_result",
+      "pattern": "\\b(?:grant|reconnect|share|match|reach|restricts|restricted|installed|confirm|configured|permitted|choose|chosen)\\b",
+      "weight": 0.4223171
+    },
+    {
+      "name": "navigation",
+      "pattern": "\\b(?:explore|browse|learn|discover|see also|see other|quick links|more examples|navigation|glossary|changelog|subscribe|release notes|developer forum|blog|documentation home)\\b",
+      "weight": -1.0681077
+    },
+    {
+      "name": "editorial",
+      "pattern": "\\b(?:introduces|overview|terminology|concepts|feedback|stories|announcements|section|community|following|tutorials|guide below)\\b",
+      "weight": -0.6435767
+    },
+    {
+      "name": "definition",
+      "pattern": "\\b(?:is a protocol|also known as|mechanism|common kinds|play different roles|allows applications|open standard|is a framework)\\b",
+      "weight": -0.5743757
+    },
+    {
+      "name": "promotion",
+      "pattern": "\\b(?:news|modern|faster|seamless|popular|product news|languages|feedback|ecosystem)\\b",
+      "weight": -0.5167057
+    }
+  ]
+}
