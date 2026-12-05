@@ -130,6 +130,7 @@ function Modal({
 }
 export default function Home() {
   const [guide, setGuide] = useState<Guide | null>(null);
+  const [fromSnapshot, setFromSnapshot] = useState(false);
   const [option, setOption] = useState("");
   const [query, setQuery] = useState("");
   const [lookup, setLookup] = useState<Display>("idle");
@@ -153,6 +154,7 @@ export default function Home() {
   }, []);
   const clearStatus = useCallback(() => {
     setLookup("idle");
+    setFromSnapshot(false);
     setMissingScenario(null);
     setProblem("");
     setMessages([]);
@@ -169,6 +171,7 @@ export default function Home() {
       if (current !== version.current) return;
       if (route && "guide" in route && isGuide(route.guide)) {
         setGuide(route.guide);
+        setFromSnapshot(true);
         setOption("");
         moveToTop();
         return;
@@ -477,6 +480,7 @@ export default function Home() {
           <GuideReader
             key={guide.id}
             guide={guide}
+            fromSnapshot={fromSnapshot}
             example={example}
             selectedOption={option}
             onChoose={choose}
@@ -646,7 +650,7 @@ export default function Home() {
                     onClick={() => choose(app.id, app.defaultOption)}
                   >
                     <span className="card-top">
-                      <ProviderMark id={app.id} name={app.name} />
+                      <ProviderMark exampleId={app.id} />
                       <span className="card-category">{app.category}</span>
                     </span>
                     <span className="card-title">{app.name}</span>
@@ -730,7 +734,7 @@ export default function Home() {
         <Modal title="Share this guide" onClose={() => setModal(null)}>
           <p className="dialog-intro">
             {guide.mode === "live"
-              ? "This link opens a read-only copy of the current research."
+              ? "This link opens a read-only copy of these findings and their sources."
               : "This link opens the selected use case in the guide library."}
           </p>
           <div className="share-context">

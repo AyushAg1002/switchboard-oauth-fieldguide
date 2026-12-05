@@ -16,23 +16,20 @@ export function BrandMark() {
   );
 }
 
+const reviewedMarks: Record<string, string> = {
+  slack: "slack",
+  "google-drive": "drive",
+  shopify: "shopify",
+};
+
 export function ProviderMark({
-  id,
-  name,
+  exampleId,
   small = false,
 }: {
-  id: string;
-  name: string;
+  exampleId?: string;
   small?: boolean;
 }) {
-  const key = (id + name).toLowerCase();
-  const style = key.includes("slack")
-    ? "slack"
-    : key.includes("drive")
-      ? "drive"
-      : key.includes("shopify")
-        ? "shopify"
-        : "other";
+  const style = exampleId ? reviewedMarks[exampleId] || "other" : "other";
   return (
     <span
       className={`provider-mark mark-${style} ${small ? "small" : ""}`}

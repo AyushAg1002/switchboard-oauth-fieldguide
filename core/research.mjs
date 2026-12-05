@@ -67,11 +67,12 @@ function createReader(fetcher) {
       if (!response.ok || !response.body) { await response.body?.cancel(); return null; }
       const decoder = new TextDecoder();
       stream = response.body.getReader();
+      const byteLimit=address===COMPOSIO+'/toolkits.md'?230000:85000;
       let text = '', bytes = 0;
-      while (bytes < 85000) {
+      while (bytes < byteLimit) {
         const {value, done} = await stream.read();
         if (done) break;
-        const count = Math.min(value.byteLength, 85000 - bytes);
+        const count = Math.min(value.byteLength, byteLimit - bytes);
         text += decoder.decode(value.subarray(0,count),{stream:true});
         bytes += count;
       }
@@ -131,6 +132,35 @@ function toolkitRecord(markdown,slug) {
   return {name,authTypes,managed,section,refs,domains,url:COMPOSIO+'/toolkits/'+slug};
 }
 
+async function indexedToolkit(identity,read) {
+  const query=identity.explicit?identity.slug:identity.name;
+  const wanted=normalize(query);
+  const edition=!identity.explicit && query.match(/^(.+?)\s+(online|desktop|cloud|enterprise)$/i);
+  const base=edition?normalize(edition[1]):'';
+  const index=await read(COMPOSIO+'/toolkits.md',3600);
+  if (!index) return null;
+  const rows=[];
+  for (const [,name,slug,listed] of index.matchAll(/^\|\s*\[([^\]\n]+)\]\(\/toolkits\/([a-z0-9_-]+)\.md\)\s*\|\s*`([a-z0-9_-]+)`/gim)) {
+    if (normalize(slug)!==normalize(listed)) continue;
+    const exact=normalize(name)===wanted || normalize(slug)===wanted;
+    if (exact || (base && normalize(name)===base)) rows.push({name,slug,exact});
+  }
+  const exact=rows.filter(row=>row.exact);
+  const candidates=exact.length?exact:rows;
+  if (candidates.length!==1) return null;
+  const candidate=candidates[0], markdown=await read(COMPOSIO+'/toolkits/'+candidate.slug+'.md');
+  const record=toolkitRecord(markdown,candidate.slug);
+  if (!record || normalize(record.name)!==normalize(candidate.name)) return null;
+  // An edition changes the integration. Require its full name in real
+  // product prose rather than assuming that every edition shares a client.
+  if (!candidate.exact) {
+    const phrase=query.toLowerCase().replace(/\s+/g,' ');
+    const prose=markdown.split('\n').filter(l=>l && !/^\s*(?:\||!|\[|#|---|\w+_url:)/.test(l));
+    if (!prose.some(line=>(' '+plain(line).toLowerCase().replace(/[^\p{L}\p{N} ]/gu,' ')+' ').includes(' '+phrase+' '))) return null;
+  }
+  return record;
+}
+
 function priority(link) {
   const path=link.url.pathname.toLowerCase(), text=link.title.toLowerCase();
   if (specializedFlow(path+' '+text)) return 0;
@@ -163,7 +193,8 @@ async function identifyByName(name,read) {
   const key=normalize(name);
   const raw=await read(WIKIDATA+'?action=wbsearchentities&search='+encodeURIComponent(name)+'&language=en&limit=6&format=json',2600);
   try {
-    const items=JSON.parse(raw).search.filter(x=>normalize(x.label || '')===key && /^Q\d+$/.test(x.id) &&
+    const items=JSON.parse(raw).search.filter(x=>(normalize(x.label || '')===key ||
+      (['label','alias'].includes(x.match?.type) && normalize(x.match.text || '')===key)) && /^Q\d+$/.test(x.id) &&
       /software|application|platform|company|service|website|developer|tool|system|network|project|product/i.test(x.description || '')).slice(0,3);
     if (!items.length) return null;
     const results=await Promise.all(items.map(x=>read(WIKIDATA+'?action=wbgetclaims&entity='+x.id+'&property=P856&format=json',2800)));
@@ -172,8 +203,8 @@ async function identifyByName(name,read) {
       const property=claims.find(c=>c.rank==='preferred') || claims.find(c=>c.rank!=='deprecated');
       return publicUrl(property?.mainsnak?.datavalue?.value);
     } catch { return null; }}).filter(Boolean);
-    const roots=unique(urls.map(u=>site(u.hostname)));
-    return roots.length===1 ? new URL('https://'+roots[0]) : null;
+    const hosts=unique(urls.map(u=>u.hostname.replace(/^www\./,'')));
+    return hosts.length===1 ? urls[0] : null;
   } catch { return null; }
 }
 
@@ -191,17 +222,19 @@ function usefulPage(url,text) {
   const flows=/authorization code|authorization endpoint|token endpoint|redirect (?:URI|URL)|callback URL|client (?:ID|identifier)|register (?:an? |your )?(?:OAuth |developer )?(?:app|client)|refresh token|access token endpoint/i.test(content);
   const docPath=/oauth|authenticat|authoriz|developer|reference|integrations?\/build|api\b/i.test(url.host+url.pathname+' '+title);
   const index=/\/(?:llms(?:-full)?\.txt|[^/]*sitemap[^/]*\.xml)$/.test(url.pathname);
-  return {url,title,raw,markdown,content,oauth:oauth&&flows&&docPath&&!index&&!specializedFlow(url.pathname+' '+title)};
+  const providerRole=/\b(?:act(?:ing|s)? as (?:an? |the )?OAuth2? provider|(?:our|the) [\w.-]+ API (?:supports|uses) OAuth|users? (?:can|may) authorize (?:your|the) (?:application|app))\b/i.test(content);
+  const externalSignIn=/\/(?:social-login|social-identity-providers|external-identity-providers)(?:\/|$)/i.test(url.pathname) ||
+    /\b(?:supports?|uses?)\s+(?:3rd|third)[- ]party authentication\s+(?:via|using)\b|\b(?:configur(?:e|ed)|register(?:ed)?)\s+(?:in|on|with)\s+(?:the |your |an? )?(?:3rd.party|third.party|external)\s+(?:authentication server|identity provider)\b/i.test(content);
+  const incoming=oauth && externalSignIn && !providerRole && !index;
+  return {url,title,raw,markdown,content,incoming,oauth:oauth&&flows&&(docPath || providerRole)&&!incoming&&!index&&!specializedFlow(url.pathname+' '+title)};
 }
 async function readProvider(u,read) {
   for (const [service,timeout] of [[READER,3400],[BACKUP_READER,4400]]) {
     const page=await read(service+u.href,timeout);
     if (!page) continue;
-    const resolved=page.match(/^URL Source:\s*(https?:\/\/\S+)/im)?.[1];
-    if (resolved) {
-      const actual=publicUrl(resolved);
-      if (!actual || !sameSite(u,actual)) continue;
-    }
+    const header=page.slice(0,1400).split(/Markdown Content:\s*/i)[0];
+    const resolved=[...header.matchAll(/^(?:URL Source|Final URL):[ \t]*(https?:\/\/\S+)/gim)].map(m=>publicUrl(m[1]));
+    if (resolved.some(actual=>!actual || !sameSite(u,actual))) continue;
     const parsed=usefulPage(u,page);
     if (parsed) return parsed;
   }
@@ -237,6 +270,15 @@ async function publicPages(root,entry,toolkit,read) {
   await wave(second);
   if (!found.some(p=>p.oauth)) {
     const third=discoveries().slice(0,2).map(x=>x.url);
+    if (third.length<2) {
+      // Docs hubs sometimes label the setup simply "Connect" or "Get started".
+      // Follow one such link in an existing free slot, never as evidence itself.
+      const hubs=found.filter(p=>/^(?:docs?|developers?)\.|\/(?:docs?|developers?|guides?|reference)\b/i.test(p.url.hostname+p.url.pathname));
+      const lead=hubs.flatMap(p=>links(p.raw,p.url)).find(l=>sameSite(l.url,root) && !seen.has(l.url.href) &&
+        !third.some(u=>u.href===l.url.href) && !specializedFlow(l.url.pathname+' '+l.title) &&
+        /\/(?:guides?|docs?|developers?|integrations?)\//i.test(l.url.pathname) && /\bconnect|getting started|quickstart/i.test(l.title));
+      if (lead) third.push(lead.url);
+    }
     await wave(third);
     if (!found.some(p=>p.oauth) && third.some(u=>/sitemap\.xml$/.test(u.pathname))) {
       await wave(discoveries().filter(x=>x.score>=80).slice(0,2).map(x=>x.url));
@@ -292,14 +334,18 @@ function registrationPortal(doc,toolkit,root) {
   if (!root) return null;
   const providerLinks=doc?links(doc.raw,doc.url).map(link=>({...link,source:'provider'})):[];
   const toolkitLinks=(toolkit?.refs || []).map(link=>({...link,source:'catalog'}));
-  return [...providerLinks,...toolkitLinks].find(link=>{
-    if (!sameSite(link.url,root) || /\/(?:docs?|blog|guides?|tutorials?|reference)\//i.test(link.url.pathname)) return false;
-    if (/\brevok\w*|\bdeauthori[sz]\w*|\bdisconnect\w*|remove access|connected (?:apps|applications)|authorized (?:apps|applications)/i.test(link.context || '')) return false;
+  const candidates=[];
+  for(const link of [...providerLinks,...toolkitLinks]) {
+    if (!sameSite(link.url,root) || /\/(?:docs?|blog|guides?|tutorials?|reference)\//i.test(link.url.pathname)) continue;
+    if (/\brevok\w*|\bdeauthori[sz]\w*|\bdisconnect\w*|remove access|connected (?:apps|applications)|authorized (?:apps|applications)/i.test(link.context || '')) continue;
     const appPath=/\/settings\/(?:api|developers?|applications?|integrations?|apps?)\b|\/(?:my[-_]?apps|apps\/new|oauth\/apps|profile\/integrations)\b/i.test(link.url.pathname);
-    const explicitRegistration=/\/(?:apps|applications?|integrations?)\/(?:create|new|register)\b/i.test(link.url.pathname) || /\b(?:register|create|creating|registration|configure|developer (?:app|portal|console)|API settings)\b/i.test(link.context || '');
-    const portalLabel=/developer (?:portal|console|dashboard)|developer center|API settings|app dashboard/i.test(link.title);
-    return (appPath && explicitRegistration) || portalLabel;
-  });
+    const explicitPath=/\/(?:apps|applications?|integrations?|oauth)\/(?:create|new|register)\b/i.test(link.url.pathname);
+    const context=/\b(?:register|create|creating|registration|configure|developer (?:app|portal|console))\b/i.test(link.context || '');
+    const portalLabel=/developer (?:portal|console|dashboard)|developer center|app dashboard/i.test(link.title);
+    const score=explicitPath?3:(appPath && context?2:(portalLabel?1:0));
+    if (score) candidates.push({link,score});
+  }
+  return candidates.sort((a,b)=>b.score-a.score)[0]?.link || null;
 }
 
 function setupNote(doc,rank) {
@@ -312,7 +358,7 @@ function setupNote(doc,rank) {
       .replace(/\[([^\]]+)\]\([^)]+\)/g,'$1').replace(/[*`]/g,'').replace(/<[^>]+>/g,' ').replace(/\s+/g,' ').trim());
     for (const sentence of body.split(/(?<=[.!?])\s+(?=[A-Z“"])/)) {
       const words=sentence.split(/\s+/).length;
-      if (words<5 || words>20 || sentence.length>155 || !/[.!?]$/.test(sentence)) continue;
+      if (words<5 || words>20 || sentence.length>155 || !/[.!]$/.test(sentence)) continue;
       // Parameter tables often omit the subject from a cell ("Required if …").
       // A teammate opening the guide must be able to read the sentence on its own.
       if (/^(?:required|optional|recommended|allowed|must|should|it|these|those|otherwise)\b/i.test(sentence)) continue;
@@ -357,6 +403,7 @@ function makeGuide(identity,toolkit,root,pages,managedDoc) {
   const score=page=>protocolEndpoints(page).length*3 + (registrationPortal(page,null,root)?2:0) + (providerWait(page)?2:0);
   const doc=verified.sort((a,b)=>score(b)-score(a))[0], home=pages.find(p=>p.url.pathname==='/');
   const pilot=pages.map(pilotPolicy).find(Boolean);
+  const incoming=pages.find(p=>p.incoming);
   const evidence=[],steps=[],blockers=[],openQuestions=[];
   const catalogSource=toolkit ? ['catalog'] : [];
   const providerSource=doc ? ['provider'] : [];
@@ -365,6 +412,7 @@ function makeGuide(identity,toolkit,root,pages,managedDoc) {
   if (toolkit) source('catalog',name+' authentication in Composio',toolkit.url,
     'Listed methods: '+toolkit.authTypes.join(', ')+'. Managed OAuth: '+({yes:'available',no:'unavailable','n/a':'not applicable'}[toolkit.managed] || 'unspecified')+'.');
   if (doc) source('provider',doc.title,doc.url.href,'The developer documentation describes OAuth and the integration’s authorization flow.');
+  if (!doc && incoming) source('signin',incoming.title,incoming.url.href,'This page configures an external identity provider for sign-in to the product.');
   if (pilot && pilot.page!==doc) source('pilot-policy',pilot.page.title,pilot.page.url.href,'Provider-published account eligibility or test-audience limits for a development-mode client.');
   if (!doc && home) source('website',home.title,home.url.href,'The public website was reachable. This page did not establish OAuth client registration.','Unverified');
   const addStep=(title,owner,body,url,sourceIds=[])=>steps.push({title,owner,body,...(url?{url}:{}),sourceIds});
@@ -437,6 +485,10 @@ function makeGuide(identity,toolkit,root,pages,managedDoc) {
       'An official provider domain and usable OAuth documentation could not be confirmed for “'+name+'”. A product website or a direct link to its developer docs will narrow the search.';
     addStep(root?'Find the registration policy':'Confirm the provider website','Developer',root?'Open the provider site and look for developer authentication or partner access. Try this lookup again with the exact OAuth documentation URL.':'Search again with the provider’s official website. This avoids matching a different product with the same name.',root?.href,[]);
     addBlock('Evidence could be behind a login','If the provider only publishes setup in a partner portal, request a link to the registration requirements and permission to register a test client.',[]);
+    if (incoming) {
+      summary='The provider documents how customers sign in to '+name+' with a separate identity provider. The public sources checked here do not establish how an external app can obtain permission to use the '+name+' API.';
+      addBlock('Sign-in and API access use different credentials','Look for the provider’s developer API authentication guide before asking a customer to register a client. The supplied sign-in guide configures the product as an OAuth client.',['signin']);
+    }
   }
   if (doc && (userOauth || providerOnly)) {
     const note=setupNote(doc,rankEvidence);
@@ -468,11 +520,11 @@ export async function research(query,{fetcher=fetch,onProgress=()=>{}}={}) {
   onProgress('Checking Composio’s authentication catalog');
   const slugs=unique([identity.slug,identity.name.toLowerCase().replace(/[^a-z0-9]+/g,'_').replace(/^_|_$/g,'')]).filter(s=>/^[a-z0-9_]{1,80}$/.test(s));
   const records=await Promise.all(slugs.map(async slug=>toolkitRecord(await read(COMPOSIO+'/toolkits/'+slug+'.md'),slug)));
-  let toolkit=records.find(Boolean) || null;
+  let toolkit=records.find(Boolean) || await indexedToolkit(identity,read);
   let root=identity.url || providerRoot(toolkit,identity.slug);
   if (!root) {
     onProgress('Resolving the official provider website');
-    root=await identifyByName(identity.name,read);
+    root=await identifyByName(toolkit?.name || identity.name,read);
   }
   if (identity.explicit && toolkit && !toolkit.refs.some(l=>sameSite(l.url,identity.url)) &&
       !(toolkit.domains.length===1 && toolkit.domains[0]===site(identity.url.hostname))) {
@@ -482,7 +534,7 @@ export async function research(query,{fetcher=fetch,onProgress=()=>{}}={}) {
   }
   onProgress('Reading public provider documentation');
   const managedPromise=toolkit?.managed==='yes' ? read(COMPOSIO+'/toolkits/managed-auth.md',3200) : Promise.resolve(null);
-  const [pages,managed]=await Promise.all([publicPages(root ? new URL(root.origin) : null,identity.url,toolkit,read),managedPromise]);
+  const [pages,managed]=await Promise.all([publicPages(root ? new URL(root.origin) : null,identity.url || root,toolkit,read),managedPromise]);
   onProgress('Checking the route, handoffs and open questions');
   return makeGuide(identity,toolkit,root,pages,typeof managed==='string' && /managed OAuth/i.test(managed));
 }

@@ -906,6 +906,11 @@ section[id],
   font-size: 13px;
   color: #696879;
 }
+.mode-pill.snapshot {
+  color: #485469;
+  background: #edf0f6;
+  border-color: #d3d9e5;
+}
 .reader-title {
   display: flex;
   align-items: center;

@@ -60,6 +60,37 @@ test('a third-party social-login OAuth link does not make the app a provider',as
   assert.equal(g.routeLabel,'OAuth unconfirmed');
   assert.ok(!f.seen.some(x=>x.includes('accounts.google.com')));
 });
+test('an API consumer’s OIDC setup is documented as sign-in, not delegated API access',async()=>{
+  const u='https://violettools.org/administration/oauth';
+  const f=fixture({[reader+u]:page(u,'OAuth Authentication','Violet supports 3rd party authentication via OpenID Connect, an identity layer built on top of OAuth2. A new client application needs to be configured in the third-party authentication server. Set the redirect URI and client ID in Violet.')});
+  const g=await research(u,{fetcher:f.fetcher});
+  assert.equal(g.routeLabel,'OAuth unconfirmed');assert.match(g.summary,/separate identity provider/);
+  assert.ok(g.evidence.some(s=>s.id==='signin' && s.url===u));assert.ok(!g.evidence.some(s=>s.id==='provider'));
+});
+test('live directory resolves a branded name with an unexpected canonical slug',async()=>{
+  const txt='| [VioletDrive](/toolkits/violet_drive.md) | `VIOLET_DRIVE` | 41 | 0 | OAUTH2 | Yes |';
+  const f=fixture({['https://docs.composio.dev/toolkits.md']:txt,[catalog+'violet_drive.md']:record({name:'VioletDrive'}).replace('`VIOLETDRIVE`','`VIOLET_DRIVE`')});
+  const g=await research('VioletDrive',{fetcher:f.fetcher});assert.equal(g.routeLabel,'Managed OAuth');assert.match(g.evidence[0].url,/violet_drive$/);
+});
+test('a product edition requires positive evidence in the canonical toolkit prose',async()=>{
+  const txt='| [Acme](/toolkits/acme.md) | `ACME` | 4 | 0 | OAUTH2 | Yes |';
+  const blank=record(),checked=blank+'Create a bill in Acme Online.\n';
+  for(const [raw,expected] of [[blank,'OAuth unconfirmed'],[checked,'Managed OAuth']]){
+    const f=fixture({['https://docs.composio.dev/toolkits.md']:txt,[catalog+'acme.md']:raw});
+    assert.equal((await research('Acme Online',{fetcher:f.fetcher})).routeLabel,expected);
+  }
+});
+test('a free crawl slot follows a neutral Connect link from an official developer hub',async()=>{
+  const root='https://violettools.org/',hub=root+'developers',guide=root+'guides/connect';
+  const f=fixture({[reader+root]:page(root,'Violet','[Developers]('+hub+')'),[reader+hub]:page(hub,'Developer guides','[Connect]('+guide+')\n[External guide](https://unrelated-service.com/guides/connect)'),[reader+guide]:page(guide,'Connect your app','Our developer API supports OAuth for authorization code grants. Register an OAuth application with its callback URL.')});
+  const g=await research(root,{fetcher:f.fetcher});assert.equal(g.routeLabel,'Provider OAuth');
+  assert.ok(g.evidence.some(s=>s.url===guide));assert.ok(!f.seen.some(x=>x.includes('unrelated-service.com')));
+});
+test('an explicit create-application path outranks general API settings',async()=>{
+  const u='https://violettools.org/developers/oauth',settings='https://violettools.org/settings/api',create='https://violettools.org/applications/new';
+  const f=fixture({[reader+u]:page(u,'OAuth setup','Use OAuth authorization code grants for customer connections.\n[API settings]('+settings+')\nRegister your client in [Create application]('+create+').')});
+  const g=await research(u,{fetcher:f.fetcher});assert.equal(g.next.url,create);
+});
 test('an enterprise MCP guide and a client-credentials grant cannot establish a general customer OAuth flow',async()=>{
   for(const [path,title] of [['guides/mcp/enterprise-managed-authorization','Enterprise-managed authorization'],['guides/client-credentials','Client credentials grant']]) {
     const u='https://developers.violettools.org/'+path;

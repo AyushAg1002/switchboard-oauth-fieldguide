@@ -11,6 +11,7 @@ import {
   Copy,
   FileCode2,
   Flag,
+  History,
   Layers3,
   Link2,
   ListChecks,
@@ -127,6 +128,7 @@ export async function copyText(value: string) {
 }
 export function GuideReader({
   guide,
+  fromSnapshot,
   example,
   selectedOption,
   onChoose,
@@ -135,6 +137,7 @@ export function GuideReader({
   onResearchUrl,
 }: {
   guide: Guide;
+  fromSnapshot: boolean;
   example?: Example;
   selectedOption: string;
   onChoose: (id: string, option: string) => void;
@@ -183,6 +186,12 @@ export function GuideReader({
     { icon: CalendarDays, label: "External wait", value: guide.wait },
   ];
   const active = example?.options.find((o) => o.id === selectedOption);
+  const origin = fromSnapshot
+    ? { label: "Shared snapshot", style: "snapshot", icon: History }
+    : guide.mode === "live"
+      ? { label: "Research guide", style: "live", icon: Activity }
+      : { label: "Reviewed guide", style: "", icon: Check };
+  const OriginIcon = origin.icon;
   const sourceForm = (
     <form
       className="source-form"
@@ -227,17 +236,13 @@ export function GuideReader({
           <div className="reader-heading">
             <div>
               <div className="guide-origin">
-                <span
-                  className={`mode-pill ${guide.mode === "live" ? "live" : ""}`}
-                >
-                  {guide.mode === "live" ? (
-                    <Activity size={13} />
-                  ) : (
-                    <Check size={13} />
-                  )}{" "}
-                  {guide.mode === "live" ? "Live research" : "Reviewed guide"}
+                <span className={`mode-pill ${origin.style}`}>
+                  <OriginIcon size={13} aria-hidden="true" /> {origin.label}
                 </span>
-                <span className="guide-date">{dateLabel(guide.asOf)}</span>
+                <time className="guide-date" dateTime={guide.asOf}>
+                  {fromSnapshot ? "Research dated " : ""}
+                  {dateLabel(guide.asOf)}
+                </time>
                 <button
                   className="evidence-summary"
                   type="button"
@@ -251,7 +256,7 @@ export function GuideReader({
                 </button>
               </div>
               <div className="reader-title">
-                <ProviderMark id={guide.id} name={guide.name} small />
+                <ProviderMark exampleId={example?.id} small />
                 <h1 id="guide-title" tabIndex={-1}>
                   {guide.name}
                 </h1>

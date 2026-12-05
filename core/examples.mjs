@@ -32,6 +32,7 @@ const sources = {
   managed: source("managed", "Composio · Managed OAuth directory", "https://docs.composio.dev/toolkits/managed-auth", "Composio maintains a shared registration. Each user still grants access. The Slack comparison lists the four unsupported message triggers."),
   slack: source("slack", "Composio · Slack toolkit", "https://docs.composio.dev/toolkits/slack", "The Slack toolkit acts as the connecting user. The Slackbot toolkit is the separate option for a bot identity."),
   slackConfig: source("slackConfig", "Composio · Selecting a managed Slack app", "https://docs.composio.dev/docs/migration-guide/slack-legacy-to-standard", "Look up the managed app ID on the Slack toolkit. A different managed app needs a new auth config and fresh user consent."),
+  toolkitApi: source("toolkitApi", "Composio · Managed-app lookup", "https://docs.composio.dev/reference/api-reference/toolkits/getToolkitsBySlug", "The v3.1 Slack toolkit endpoint returned HTTP 401 without a key. The documented response distinguishes available user-token scopes from bot scopes. The example query was checked against that response shape.", "Tested"),
   slackPolicy: source("slackPolicy", "Slack · Workspace app requests", "https://slack.com/help/articles/360024269514-Manage-app-requests-for-your-workspace", "Workspace owners can require approval before an app is installed and can appoint app managers to review requests."),
   channelEvent: source("channelEvent", "Slack · Public-channel message event", "https://docs.slack.dev/reference/events/message.channels", "Slack lists channels:history for its public-channel message event."),
   slackAuth: source("slackAuth", "Slack · Token preflight", "https://slack.com/api/auth.test", "A request without a token returned HTTP 200 with ok=false and error=not_authed. Check the result body when validating a connection.", "Tested"),
@@ -39,6 +40,7 @@ const sources = {
   driveToolkit: source("driveToolkit", "Composio · Google Drive setup", "https://docs.composio.dev/toolkits/googledrive", "The default config requests full Drive access plus email. The guide documents the Google and Composio fields for an app you own."),
   picker: source("picker", "Google · Picker project number", "https://developers.google.com/workspace/drive/picker/reference/picker.pickerbuilder.setappid", "Google Picker requires setAppId with the Cloud project number when using drive.file."),
   pickerSetup: source("pickerSetup", "Google · Web Picker setup", "https://developers.google.com/workspace/drive/picker/guides/web-picker", "Google's example supplies a restricted API key, the user's OAuth access token and the project number. Website-restricted keys must allow the app's origin and the Google-hosted Picker iframe."),
+  browserOAuth: source("browserOAuth", "Google · Browser access-token flow", "https://developers.google.com/identity/oauth2/web/guides/use-token-model", "Google Identity Services can ask the user for consent and supply a short-lived access token to the web page through the token client's callback."),
   branding: source("branding", "Google · Public brand verification", "https://developers.google.com/identity/protocols/oauth2/production-readiness/brand-verification", "An external, published client that shows a name or logo needs brand verification. Manual review typically takes 2–3 business days."),
   verify: source("verify", "Google · Restricted-scope verification", "https://developers.google.com/identity/protocols/oauth2/production-readiness/restricted-scope-verification", "Verification may take several weeks. Restricted data handled through a server can require annual independent assessment. Eligible testing and internal-use cases have exceptions."),
   driveAPI: source("driveAPI", "Google · Live Drive API discovery", "https://www.googleapis.com/discovery/v1/apis/drive/v3/rest", "Fetched the API schema and checked files.get and files.list. Both list drive.file and drive.readonly. Calling the same method does not give the two scopes the same file visibility.", "Tested"),
@@ -68,9 +70,10 @@ const shopDashboard = "https://dev.shopify.com/dashboard";
 
 function slackGuide(listen) {
   const variant = listen ? "Legacy" : "Standard";
+  const userScope = listen ? "channels:history" : "chat:write";
   const next = listen
-    ? action("Choose the Legacy managed app", "Developer", "In Composio, create a Slack managed auth config using the Legacy managed_app_id. It receives SLACK_CHANNEL_MESSAGE_RECEIVED, the event this workflow needs.", ["managed", "slackConfig"], sources.slackConfig.url)
-    : action("Choose the Standard managed app", "Developer", "In Composio, create a Slack managed auth config and select Standard by its managed_app_id. Legacy remains the default in the documented flow.", ["managed", "slackConfig"], sources.slackConfig.url);
+    ? action("Choose the Legacy managed app", "Developer", "Run the lookup below and match its ID to Legacy in Composio's migration guide. Set that managed_app_id when creating the auth config. Legacy receives SLACK_CHANNEL_MESSAGE_RECEIVED.", ["managed", "slackConfig", "toolkitApi"], sources.slackConfig.url)
+    : action("Choose the Standard managed app", "Developer", "Run the lookup below and match its ID to Standard in Composio's migration guide. Pass that managed_app_id on the new auth config. Omitting it selects Legacy in the documented flow.", ["managed", "slackConfig", "toolkitApi"], sources.slackConfig.url);
 
   return {
     routeLabel: "Managed OAuth · " + variant,
@@ -99,12 +102,15 @@ function slackGuide(listen) {
         : "Leave their existing connection working during migration. Create a new Standard config and have that user reconnect before switching their workflow.", ["managed", "slackConfig"]),
     ],
     artifact: {
-      title: listen ? "Pilot event checklist" : "Posting configuration",
-      text: listen
-        ? "Toolkit: slack\nManaged app: Legacy\nEvent: SLACK_CHANNEL_MESSAGE_RECEIVED\nPermission to check: channels:history\nPilot: one public channel the user can access\nPass: one test message reaches the handler\nBefore rollout: confirm workspace approval and expected message volume"
-        : "Toolkit: slack\nManaged app: Standard (look up its current managed_app_id)\nSender: connected workspace user\nPermission to check: chat:write\nPilot: one channel ID supplied by the customer\nPass: the update appears under the expected sender",
+      title: "Inspect Slack grants for " + variant,
+      text: [
+        "# Requires curl, jq and your COMPOSIO_API_KEY environment variable.",
+        '# Match the returned ID to ' + variant + ' in the linked guide. Look for ' + userScope + ' in user_scopes.',
+        'curl -fsS -H "x-api-key: $COMPOSIO_API_KEY" https://backend.composio.dev/api/v3.1/toolkits/slack |',
+        "  jq '.composio_managed_auth[] | {id: .managed_app_id, default: .is_default, user_scopes: (.user_scopes.available // [])}'",
+      ].join("\n"),
     },
-    evidence: ["managed", "slackConfig", "slack", ...(listen ? ["channelEvent"] : []), "slackPolicy", "slackAuth"],
+    evidence: ["managed", "slackConfig", "toolkitApi", "slack", ...(listen ? ["channelEvent"] : []), "slackPolicy", "slackAuth"],
     openQuestions: listen
       ? ["Will the pilot workspace approve Legacy, and will its lower rate limits accommodate the expected traffic?"]
       : ["Can the pilot user install the app and post in the chosen channel?"],
@@ -127,11 +133,11 @@ function driveGuide(all) {
     wait: all ? "Several weeks possible for public review" : "Test users can start · manual branding 2–3 business days",
     next,
     steps: [
-      action("Register the Google web client", "Developer", (all ? "Enable the Drive API in your project. " : "") + "Configure branding and audience, add a named test user if external, then add " + scope + " under Data Access. Create a Web application client and register the redirect URI shown in your Composio auth config.", ["drive", "driveToolkit", "googleGate"], cloudConsole),
+      action("Register the Google web client", "Developer", (all ? "Enable the Drive API in your project. " : "Register your Picker page's origin under Authorized JavaScript origins. ") + "Configure branding and audience, add a named test user if external, and add " + scope + " under Data Access. Put Composio's callback in the Web client's Authorized redirect URIs.", all ? ["drive", "driveToolkit", "googleGate"] : ["drive", "driveToolkit", "pickerSetup", "googleGate"], cloudConsole),
       action("Match the Composio grant to the Google client", "Developer", "Create a Google Drive auth config with your own credentials. Enter the client ID and secret privately and set the same scope URL. Create a Connect Link for the test user. Reconnect after changing scopes.", ["driveToolkit"], slackDashboard),
       all
         ? action("Test the query, then prepare public review", "Developer", "Have the named test user consent. Check that search can read an existing file they can access. For an external public launch, assemble the scope justification, consent-flow demo and restricted-data handling description for Google's Verification Center.", ["driveToolkit", "driveAPI", "verify"], sources.verify.url)
-        : action("Choose one file and read it back", "Developer + customer", "Give Web Picker the project number, a restricted browser API key and the customer's access token for this client. Read the selected file through the same customer's connection. Confirm that a pre-existing file never shared with this app remains inaccessible.", ["pickerSetup", "picker", "drive", "driveAPI"], sources.pickerSetup.url),
+        : action("Open Picker with a short-lived user token", "Developer + customer", "On a user click, have Google Identity Services request drive.file for the same client and named account used in Composio. Pass its access token to Picker with the project number and restricted browser key. Run the two-file check below through the customer's Composio connection.", ["browserOAuth", "pickerSetup", "picker", "drive", "driveAPI"], sources.pickerSetup.url),
     ],
     blockers: [
       blocker(all ? "Public review would outlast the pilot" : "The picker opens but the file is inaccessible", all
@@ -143,15 +149,15 @@ function driveGuide(all) {
       ...(!all ? [blocker("Publishing with your own name or logo", "The named-user pilot can run in Testing. For a published external client, Google verifies the displayed brand. It may finish automatically or go to manual review. The drive.file scope does not trigger restricted-scope review.", ["branding", "drive"])] : []),
     ],
     artifact: {
-      title: all ? "Restricted-access review brief" : "Picker setup card",
+      title: all ? "Restricted-access review brief" : "Private-file acceptance test",
       text: all
         ? "Drive scope: " + scope + "\nWhy a file picker cannot serve this feature: [describe one operation]\nFiles the agent reads: [content or metadata]\nData sent to each server or processor: [list]\nTest user: [named pilot account]\nDemo: consent, search, open a result, revoke access"
-        : "Drive scope: " + scope + "\nPicker inputs: setAppId(project number), setDeveloperKey(restricted API key), setOAuthToken(user access token)\nWebsite key restrictions: your app origin and https://docs.google.com/*\nDefault Composio callback: " + callback + "\nExpected test: select one file, read its ID, then try an unselected file",
+        : "Scope: " + scope + "\nOAuth web client: add your Picker origin to Authorized JavaScript origins and the Composio callback to Authorized redirect URIs.\nBrowser API key: restrict to your origin, https://docs.google.com/* and the Picker API.\nPicker: setAppId(project number), setDeveloperKey(restricted key), setOAuthToken(user access token).\n1. In a fresh test account, create two private files, A and B, outside your app. Neither should be readable through the connection.\n2. In Picker select only A. Through that same user's Composio connection, read A by ID.\n3. Read B by ID. B should remain inaccessible.",
     },
-    evidence: all ? ["drive", "driveToolkit", "verify", "driveAPI", "googleGate"] : ["drive", "driveToolkit", "pickerSetup", "picker", "branding", "driveAPI", "googleGate"],
+    evidence: all ? ["drive", "driveToolkit", "verify", "driveAPI", "googleGate"] : ["drive", "driveToolkit", "pickerSetup", "browserOAuth", "picker", "branding", "driveAPI", "googleGate"],
     openQuestions: all
       ? ["Will Google accept this product's use of a restricted scope, and which assessment applies to its actual data flow?"]
-      : ["Does the pilot work using only files the customer explicitly selects, including on a second connection?"],
+      : ["Does selecting A in the browser grant that same customer's scoped Composio connection access to A alone? The cross-connection file read still needs a signed-in test."],
   };
 }
 
@@ -185,14 +191,21 @@ function shopifyGuide(isPublic) {
         ? "Shopify applies its public-app requirements to limited-visibility listings too. Give the reviewer a reproducible install and one working feature. Their review can include another round of changes."
         : "Enter the subdomain from the store's permanent myshopify.com address. If installation succeeds but an Admin API request returns 403, check the app's allowlist against the network that sent the request.", isPublic ? ["review"] : ["shopToolkit", "allowlist", "egress"]),
     ],
-    artifact: {
-      title: isPublic ? "Reviewer handoff checklist" : "One-merchant setup card",
-      text: (isPublic ? "Distribution: Public (confirm after testing)" : "Distribution: Custom (confirm merchant first)") +
-        "\nExample pilot operation: read one product\nScope for this example: read_products" +
-        (isPublic ? "\nOAuth callback: register the exact callback for the Shopify-initiated flow" : "\nDefault Composio redirect URI: " + callback) +
-        "\nApp setting: allowlist the current Composio Cloud egress addresses" +
-        (isPublic ? "\nReviewer steps: begin on Shopify, consent, return to app UI, read one product with GraphQL\nPrivacy webhook topics: customers/data_request, customers/redact, shop/redact\nBackground jobs: verify offline-token renewal" : "\nStore input: use the permanent subdomain only\nMerchant sign-off: installed and connected account shows Active"),
-    },
+    artifact: isPublic
+      ? {
+        title: "Privacy subscriptions for shopify.app.toml",
+        text: [
+          "# Append to the app's existing webhook config and keep its API version.",
+          "# Replace app.example.com with your live handler. Verify actual delivery separately.",
+          "[[webhooks.subscriptions]]",
+          'compliance_topics = ["customers/data_request", "customers/redact", "shop/redact"]',
+          'uri = "https://app.example.com/webhooks/privacy"',
+        ].join("\n"),
+      }
+      : {
+        title: "One-merchant setup card",
+        text: "Distribution: Custom (confirm merchant first)\nExample pilot operation: read one product\nScope for this example: read_products\nDefault Composio redirect URI: " + callback + "\nApp setting: allowlist the current Composio Cloud egress addresses\nStore input: use the permanent subdomain only\nMerchant sign-off: installed and connected account shows Active",
+      },
     evidence: ["shopToolkit", "distribution", "allowlist", "egress", ...(isPublic ? ["storeRules", "privacyHooks", "registration", "review"] : []), "dashboard"],
     openQuestions: isPublic
       ? ["Can the chosen connector complete a Shopify-initiated install and renew the merchant's offline token without manual domain entry? This handoff still needs an authenticated test."]
