@@ -6,6 +6,7 @@ import {
   BookOpen,
   CalendarDays,
   Check,
+  ChevronDown,
   Clock3,
   Copy,
   FileCode2,
@@ -131,6 +132,7 @@ export function GuideReader({
   onChoose,
   onLibrary,
   onShare,
+  onResearchUrl,
 }: {
   guide: Guide;
   example?: Example;
@@ -138,11 +140,38 @@ export function GuideReader({
   onChoose: (id: string, option: string) => void;
   onLibrary: () => void;
   onShare: () => void;
+  onResearchUrl: (url: string) => void;
 }) {
-  const [copyState, setCopyState] = useState("");
+  const [copiedArtifact, setCopiedArtifact] = useState({
+    text: "",
+    status: "",
+  });
+  const copyState =
+    copiedArtifact.text === guide.artifact?.text ? copiedArtifact.status : "";
+  const [providerUrl, setProviderUrl] = useState("");
+  const steps = guide.steps.filter(
+    (step) =>
+      step.title !== guide.next.title ||
+      step.owner !== guide.next.owner ||
+      step.body !== guide.next.body,
+  );
+  const stepsHeading =
+    steps.length < guide.steps.length ? "Follow-up steps" : "Setup steps";
+  const counts = ["Tested", "Documented", "Unverified"].flatMap((status) => {
+    const count = guide.evidence.filter(
+      (item) => item.status === status,
+    ).length;
+    return count ? [count + " " + status.toLowerCase()] : [];
+  });
+  const canAddSource =
+    guide.mode === "live" &&
+    !guide.evidence.some(
+      (item) => item.id === "provider" && item.status !== "Unverified",
+    );
+  const needsSource = canAddSource && !guide.next.sourceIds?.length;
   const nav = [
     ["next-action", "Next action"],
-    ["steps", "Setup steps"],
+    ...(steps.length ? [["steps", stepsHeading]] : []),
     ...(guide.blockers.length ? [["blockers", "Blockers"]] : []),
     ...(guide.artifact ? [["artifact", "Setup material"]] : []),
     ["evidence", "Evidence"],
@@ -154,6 +183,36 @@ export function GuideReader({
     { icon: CalendarDays, label: "External wait", value: guide.wait },
   ];
   const active = example?.options.find((o) => o.id === selectedOption);
+  const sourceForm = (
+    <form
+      className="source-form"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (providerUrl.trim()) onResearchUrl(providerUrl.trim());
+      }}
+    >
+      <label htmlFor="provider-documentation">
+        Official developer or OAuth documentation URL
+      </label>
+      <div>
+        <input
+          id="provider-documentation"
+          type="url"
+          inputMode="url"
+          required
+          pattern="https://.+"
+          placeholder="https://…"
+          maxLength={240}
+          value={providerUrl}
+          spellCheck={false}
+          onChange={(event) => setProviderUrl(event.currentTarget.value)}
+        />
+        <button className="secondary" type="submit">
+          Research URL
+        </button>
+      </div>
+    </form>
+  );
   return (
     <div className="reader">
       <div className="reader-head">
@@ -179,6 +238,17 @@ export function GuideReader({
                   {guide.mode === "live" ? "Live research" : "Reviewed guide"}
                 </span>
                 <span className="guide-date">{dateLabel(guide.asOf)}</span>
+                <button
+                  className="evidence-summary"
+                  type="button"
+                  onClick={() => jump("evidence")}
+                  aria-label={
+                    "View evidence: " +
+                    (counts.join(", ") || "no confirmed sources")
+                  }
+                >
+                  {counts.join(" · ") || "No confirmed sources"}
+                </button>
               </div>
               <div className="reader-title">
                 <ProviderMark id={guide.id} name={guide.name} small />
@@ -222,6 +292,28 @@ export function GuideReader({
         </div>
       </div>
       <div className="reader-body frame">
+        <label className="mobile-guide-nav">
+          <ListChecks size={16} aria-hidden="true" />
+          <select
+            aria-label="Jump to a guide section"
+            defaultValue=""
+            onChange={(event) => {
+              const destination = event.currentTarget.value;
+              event.currentTarget.value = "";
+              if (destination) jump(destination);
+            }}
+          >
+            <option value="" disabled>
+              In this guide
+            </option>
+            {nav.map(([id, label]) => (
+              <option key={id} value={id}>
+                {label}
+              </option>
+            ))}
+          </select>
+          <ChevronDown size={15} aria-hidden="true" />
+        </label>
         <aside className="reader-aside">
           <div className="aside-inner">
             <span className="aside-label">
@@ -261,6 +353,7 @@ export function GuideReader({
               <Citations ids={guide.next.sourceIds} evidence={guide.evidence} />
             </p>
             <SourceAction step={guide.next} prominent />
+            {needsSource && sourceForm}
           </section>
           <div className="route-strip">
             <span className="route-icon">
@@ -282,30 +375,32 @@ export function GuideReader({
               </div>
             ))}
           </dl>
-          <section className="guide-section" id="steps" tabIndex={-1}>
-            <h2>Setup steps</h2>
-            <ol className="steps">
-              {guide.steps.map((step, i) => (
-                <li key={i}>
-                  <span className="step-no" aria-hidden="true">
-                    {i + 1}
-                  </span>
-                  <div>
-                    <h3>{step.title}</h3>
-                    <Owner value={step.owner} />
-                    <p>
-                      {step.body}{" "}
-                      <Citations
-                        ids={step.sourceIds}
-                        evidence={guide.evidence}
-                      />
-                    </p>
-                    <SourceAction step={step} />
-                  </div>
-                </li>
-              ))}
-            </ol>
-          </section>
+          {!!steps.length && (
+            <section className="guide-section" id="steps" tabIndex={-1}>
+              <h2>{stepsHeading}</h2>
+              <ol className="steps">
+                {steps.map((step, i) => (
+                  <li key={i}>
+                    <span className="step-no" aria-hidden="true">
+                      {i + 1}
+                    </span>
+                    <div>
+                      <h3>{step.title}</h3>
+                      <Owner value={step.owner} />
+                      <p>
+                        {step.body}{" "}
+                        <Citations
+                          ids={step.sourceIds}
+                          evidence={guide.evidence}
+                        />
+                      </p>
+                      <SourceAction step={step} />
+                    </div>
+                  </li>
+                ))}
+              </ol>
+            </section>
+          )}
           {!!guide.blockers.length && (
             <section className="guide-section" id="blockers" tabIndex={-1}>
               <h2>Blockers and workarounds</h2>
@@ -334,11 +429,12 @@ export function GuideReader({
                   <button
                     type="button"
                     onClick={async () =>
-                      setCopyState(
-                        (await copyText(guide.artifact!.text))
+                      setCopiedArtifact({
+                        text: guide.artifact!.text,
+                        status: (await copyText(guide.artifact!.text))
                           ? "Copied"
                           : "Select the text and copy it manually.",
-                      )
+                      })
                     }
                   >
                     {copyState === "Copied" ? (
@@ -396,6 +492,22 @@ export function GuideReader({
               </ol>
             ) : (
               <p>The lookup could not confirm a source for this provider.</p>
+            )}
+            {canAddSource && !needsSource && (
+              <details className="refine-source">
+                <summary>Research an official provider document</summary>
+                {sourceForm}
+              </details>
+            )}
+            {guide.mode === "reviewed" && (
+              <a
+                className="text-link field-notes"
+                href="https://github.com/AyushAg1002/switchboard-oauth-fieldguide/blob/main/docs/field-notes.md"
+                target="_blank"
+                rel="noreferrer"
+              >
+                <BookOpen size={15} /> Setup observations and corrections
+              </a>
             )}
           </section>
           {!!guide.openQuestions.length && (

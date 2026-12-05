@@ -281,19 +281,30 @@ export default function Home() {
     setProblem("");
     requestAnimationFrame(() => input.current?.focus());
   };
-  const run = async (event?: FormEvent) => {
+  const run = async (event?: FormEvent, documentationUrl?: string) => {
     event?.preventDefault();
-    const value = query.trim();
+    const value = (documentationUrl || query).trim();
     if (!value) {
       input.current?.focus();
       return;
     }
-    const curated = matchExample(value);
+    const curated = documentationUrl ? undefined : matchExample(value);
     if (curated) {
       choose(curated.id, curated.defaultOption);
       return;
     }
     const ticket = interrupt();
+    if (documentationUrl) {
+      setQuery(value);
+      setGuide(null);
+      setOption("");
+      window.history.pushState(
+        null,
+        "",
+        window.location.pathname + window.location.search,
+      );
+      moveToTop();
+    }
     const abort = new AbortController();
     controller.current = abort;
     let expired = false;
@@ -451,13 +462,14 @@ export default function Home() {
       <main id="main" tabIndex={-1}>
         {guide ? (
           <GuideReader
-            key={guide.id + "/" + option}
+            key={guide.id}
             guide={guide}
             example={example}
             selectedOption={option}
             onChoose={choose}
             onLibrary={() => home("library")}
             onShare={share}
+            onResearchUrl={(url) => void run(undefined, url)}
           />
         ) : (
           <>
@@ -625,13 +637,22 @@ export default function Home() {
             <BrandMark />
             Switchboard
           </span>
-          <a
-            href="https://docs.composio.dev/toolkits/managed-auth"
-            target="_blank"
-            rel="noreferrer"
-          >
-            <Link2 size={15} /> Composio OAuth directory
-          </a>
+          <nav aria-label="Project resources">
+            <a
+              href="https://docs.composio.dev/toolkits/managed-auth"
+              target="_blank"
+              rel="noreferrer"
+            >
+              <Link2 size={15} /> Composio OAuth directory
+            </a>
+            <a
+              href="https://github.com/AyushAg1002/switchboard-oauth-fieldguide"
+              target="_blank"
+              rel="noreferrer"
+            >
+              Source code
+            </a>
+          </nav>
         </div>
       </footer>
       {modal === "method" && (

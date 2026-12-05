@@ -33,10 +33,13 @@ const sources = {
   slack: source("slack", "Composio · Slack toolkit", "https://docs.composio.dev/toolkits/slack", "The Slack toolkit acts as the connecting user. The Slackbot toolkit is the separate option for a bot identity."),
   slackConfig: source("slackConfig", "Composio · Selecting a managed Slack app", "https://docs.composio.dev/docs/migration-guide/slack-legacy-to-standard", "Look up the managed app ID on the Slack toolkit. A different managed app needs a new auth config and fresh user consent."),
   slackPolicy: source("slackPolicy", "Slack · Workspace app requests", "https://slack.com/help/articles/360024269514-Manage-app-requests-for-your-workspace", "Workspace owners can require approval before an app is installed and can appoint app managers to review requests."),
+  channelEvent: source("channelEvent", "Slack · Public-channel message event", "https://docs.slack.dev/reference/events/message.channels", "Slack lists channels:history for its public-channel message event."),
   slackAuth: source("slackAuth", "Slack · Token preflight", "https://slack.com/api/auth.test", "A request without a token returned HTTP 200 with ok=false and error=not_authed. Check the result body when validating a connection.", "Tested"),
   drive: source("drive", "Google · Drive scopes and eligibility", "https://developers.google.com/workspace/drive/api/guides/api-specific-auth", "drive.file grants access to individual files. drive.readonly is restricted. Google also lists the types of applications eligible for restricted access."),
   driveToolkit: source("driveToolkit", "Composio · Google Drive setup", "https://docs.composio.dev/toolkits/googledrive", "The default config requests full Drive access plus email. The guide documents the Google and Composio fields for an app you own."),
   picker: source("picker", "Google · Picker project number", "https://developers.google.com/workspace/drive/picker/reference/picker.pickerbuilder.setappid", "Google Picker requires setAppId with the Cloud project number when using drive.file."),
+  pickerSetup: source("pickerSetup", "Google · Web Picker setup", "https://developers.google.com/workspace/drive/picker/guides/web-picker", "Google's example supplies a restricted API key, the user's OAuth access token and the project number. Website-restricted keys must allow the app's origin and the Google-hosted Picker iframe."),
+  branding: source("branding", "Google · Public brand verification", "https://developers.google.com/identity/protocols/oauth2/production-readiness/brand-verification", "An external, published client that shows a name or logo needs brand verification. Manual review typically takes 2–3 business days."),
   verify: source("verify", "Google · Restricted-scope verification", "https://developers.google.com/identity/protocols/oauth2/production-readiness/restricted-scope-verification", "Verification may take several weeks. Restricted data handled through a server can require annual independent assessment. Eligible testing and internal-use cases have exceptions."),
   driveAPI: source("driveAPI", "Google · Live Drive API discovery", "https://www.googleapis.com/discovery/v1/apis/drive/v3/rest", "Fetched the API schema and checked files.get and files.list. Both list drive.file and drive.readonly. Calling the same method does not give the two scopes the same file visibility.", "Tested"),
   googleGate: source("googleGate", "Google Cloud · Auth Platform entry point", "https://console.cloud.google.com/auth/overview", "Opening the console without cookies reached Google's sign-in page. Creating a client needs a signed-in developer with project access.", "Tested"),
@@ -45,6 +48,7 @@ const sources = {
   allowlist: source("allowlist", "Shopify · Admin API IP allowlist", "https://shopify.dev/docs/apps/build/dev-dashboard/ip-allowlist", "Public installs and new custom installations outside the app owner's organization require an IP allowlist. Shopify explains how to test the permitted network."),
   egress: source("egress", "Composio · Outbound IP addresses", "https://docs.composio.dev/docs/security/outbound-ips", "Composio Cloud publishes four outbound addresses. A self-hosted deployment uses its own network. Check the current list at configuration time."),
   review: source("review", "Shopify · App Store review", "https://shopify.dev/docs/apps/launch/app-store-review/review-process", "Reviewers check the app and listing and may request changes. The review-process page gives no guaranteed turnaround for a specific app."),
+  registration: source("registration", "Shopify · App Store registration", "https://shopify.dev/docs/apps/launch/distribution/revenue-share", "Shopify lists a one-time US$19 registration fee per Partner account, with a waiver for eligible accounts. A single-merchant custom app does not require App Store registration."),
   dashboard: source("dashboard", "Shopify · Dev Dashboard checkpoint", "https://dev.shopify.com/dashboard", "The public dashboard returned HTTP 406 to a scripted request. The private registration and install screens are documented by the providers and were not exercised.", "Unverified"),
 };
 
@@ -77,9 +81,9 @@ function slackGuide(listen) {
     next,
     steps: [
       action("Check the sender and permissions", "Agent", listen
-        ? "Prepare the incoming public-channel event and its required permissions. Add chat:write only if the workflow also sends a reply. Check that the selected managed app offers the scopes."
-        : "Prepare chat:write for the posting user and the target channel ID. If the message must come from a named bot, start with the Slackbot toolkit instead.", ["slack", "slackConfig"]),
-      action("Connect one customer workspace", "Customer", "Generate a Connect Link for this customer's user ID and the selected auth config. An authorized customer opens it, chooses their workspace and reviews the permissions. A workspace app manager may need to approve the request.", ["managed", "slackConfig", "slackPolicy"], slackDashboard),
+        ? "Check that Legacy offers channels:history for incoming public-channel messages. Add chat:write if your workflow replies. Use one channel the pilot user can access."
+        : "Prepare chat:write for the posting user and the target channel ID. If the message must come from a named bot, start with the Slackbot toolkit instead.", listen ? ["slack", "slackConfig", "channelEvent"] : ["slack", "slackConfig"]),
+      action("Connect one customer workspace", "Developer + customer", "The developer generates a Connect Link for this customer's user ID and auth config. The customer opens it, chooses the workspace and reviews permissions. A workspace app manager may need to approve the request.", ["managed", "slackConfig", "slackPolicy"], slackDashboard),
       action(listen ? "Deliver one real channel event" : "Send one test to a pilot channel", "Developer",
         listen ? "Enable the channel-message trigger on this connection. Ask a customer to post in a participating public channel and verify your handler receives it before enabling automated replies."
           : "Use the new connection to post a short update in a channel the user can access. Have the customer check the sender. Inspect Slack's ok field as well as the HTTP response.", ["managed", "slack", "slackAuth"]),
@@ -95,10 +99,10 @@ function slackGuide(listen) {
     artifact: {
       title: listen ? "Pilot event checklist" : "Posting configuration",
       text: listen
-        ? "Toolkit: slack\nManaged app: Legacy\nEvent: SLACK_CHANNEL_MESSAGE_RECEIVED\nPilot: one public channel the user can access\nPass: one test message reaches the handler\nBefore rollout: confirm workspace approval and expected message volume"
+        ? "Toolkit: slack\nManaged app: Legacy\nEvent: SLACK_CHANNEL_MESSAGE_RECEIVED\nPermission to check: channels:history\nPilot: one public channel the user can access\nPass: one test message reaches the handler\nBefore rollout: confirm workspace approval and expected message volume"
         : "Toolkit: slack\nManaged app: Standard (look up its current managed_app_id)\nSender: connected workspace user\nPermission to check: chat:write\nPilot: one channel ID supplied by the customer\nPass: the update appears under the expected sender",
     },
-    evidence: ["managed", "slackConfig", "slack", "slackPolicy", "slackAuth"],
+    evidence: ["managed", "slackConfig", "slack", ...(listen ? ["channelEvent"] : []), "slackPolicy", "slackAuth"],
     openQuestions: listen
       ? ["Will the pilot workspace approve Legacy, and will its lower rate limits accommodate the expected traffic?"]
       : ["Can the pilot user install the app and post in the chosen channel?"],
@@ -109,7 +113,7 @@ function driveGuide(all) {
   const scope = scopePrefix + (all ? "drive.readonly" : "drive.file");
   const next = all
     ? action("Check eligibility before asking for whole-Drive access", "Developer", "Match your feature to Google's permitted restricted-scope categories. Write down why a user picking files would prevent the feature from working. If you only need names, consider the metadata scope, which is also restricted.", ["drive", "verify"], sources.drive.url)
-    : action("Create a project for the file picker", "Developer", "Choose a Google Cloud project you control. Enable the Drive and Google Picker APIs and record its project number. Use a web OAuth client in this project to control exactly what customers are asked to grant.", ["driveToolkit", "picker", "googleGate"], cloudConsole);
+    : action("Create a project for the file picker", "Developer", "Choose a Google Cloud project you control. Enable the Drive and Google Picker APIs, record the project number and create a web OAuth client. If it serves an AI agent, decide on Google's agent-client setting at creation. It cannot be changed later.", ["driveToolkit", "pickerSetup", "googleGate"], cloudConsole);
 
   return {
     routeLabel: all ? "Custom OAuth · Restricted scope" : "Custom OAuth · File picker",
@@ -118,14 +122,14 @@ function driveGuide(all) {
       : "Let the customer choose which files to share. The drive.file scope allows changes to those files, so keep a read-only feature's tools read-only. Composio's default requests full Drive access plus email.",
     difficulty: all ? "High" : "Moderate",
     effort: all ? "2–4 hours estimated for a test client" : "45–90 min estimated for a test client",
-    wait: all ? "Several weeks possible for public review" : "No restricted-scope review for drive.file",
+    wait: all ? "Several weeks possible for public review" : "Test users can start · manual branding 2–3 business days",
     next,
     steps: [
       action("Register the Google web client", "Developer", (all ? "Enable the Drive API in your project. " : "") + "Configure branding and audience, add a named test user if external, then add " + scope + " under Data Access. Create a Web application client and register the redirect URI shown in your Composio auth config.", ["drive", "driveToolkit", "googleGate"], cloudConsole),
       action("Match the Composio grant to the Google client", "Developer", "Create a Google Drive auth config with your own credentials. Enter the client ID and secret privately and set the same scope URL. Create a Connect Link for the test user. Reconnect after changing scopes.", ["driveToolkit"], slackDashboard),
       all
         ? action("Test the query, then prepare public review", "Developer", "Have the named test user consent. Check that search can read an existing file they can access. For an external public launch, assemble the scope justification, consent-flow demo and restricted-data handling description for Google's Verification Center.", ["driveToolkit", "driveAPI", "verify"], sources.verify.url)
-        : action("Choose one file and read it back", "Customer + developer", "The customer consents, then chooses a file in your Picker. Pass the Cloud project number to setAppId, use the OAuth grant for that project and read the returned file ID. Confirm a second, unselected file is outside the grant.", ["picker", "drive", "driveAPI"], sources.picker.url),
+        : action("Choose one file and read it back", "Developer + customer", "Give Web Picker the project number, a restricted browser API key and the customer's access token for this client. Read the selected file through the same customer's connection. Confirm that a pre-existing file never shared with this app remains inaccessible.", ["pickerSetup", "picker", "drive", "driveAPI"], sources.pickerSetup.url),
     ],
     blockers: [
       blocker(all ? "Public review would outlast the pilot" : "The picker opens but the file is inaccessible", all
@@ -134,14 +138,15 @@ function driveGuide(all) {
       blocker(all ? "Server-side processing increases the review work" : "The consent screen still asks for the whole Drive", all
         ? "When restricted data passes through or is stored on your servers, Google's independent security assessment can apply annually. Map each processor before choosing the production launch date."
         : "Check which Composio auth config the session actually uses. Its default requests full Drive. Bind the scoped config, reconnect, and read the consent screen with a fresh test account.", all ? ["drive", "verify"] : ["driveToolkit"]),
+      ...(!all ? [blocker("Publishing with your own name or logo", "The named-user pilot can run in Testing. For a published external client, Google verifies the displayed brand. It may finish automatically or go to manual review. The drive.file scope does not trigger restricted-scope review.", ["branding", "drive"])] : []),
     ],
     artifact: {
       title: all ? "Restricted-access review brief" : "Picker setup card",
       text: all
         ? "Drive scope: " + scope + "\nWhy a file picker cannot serve this feature: [describe one operation]\nFiles the agent reads: [content or metadata]\nData sent to each server or processor: [list]\nTest user: [named pilot account]\nDemo: consent, search, open a result, revoke access"
-        : "Drive scope: " + scope + "\nPicker setting: setAppId(YOUR_CLOUD_PROJECT_NUMBER)\nDefault Composio callback: " + callback + "\nExpected test: select one file, read its ID, then try an unselected file",
+        : "Drive scope: " + scope + "\nPicker inputs: setAppId(project number), setDeveloperKey(restricted API key), setOAuthToken(user access token)\nWebsite key restrictions: your app origin and https://docs.google.com/*\nDefault Composio callback: " + callback + "\nExpected test: select one file, read its ID, then try an unselected file",
     },
-    evidence: all ? ["drive", "driveToolkit", "verify", "driveAPI", "googleGate"] : ["drive", "driveToolkit", "picker", "driveAPI", "googleGate"],
+    evidence: all ? ["drive", "driveToolkit", "verify", "driveAPI", "googleGate"] : ["drive", "driveToolkit", "pickerSetup", "picker", "branding", "driveAPI", "googleGate"],
     openQuestions: all
       ? ["Will Google accept this product's use of a restricted scope, and which assessment applies to its actual data flow?"]
       : ["Does the pilot work using only files the customer explicitly selects, including on a second connection?"],
@@ -166,8 +171,8 @@ function shopifyGuide(isPublic) {
       action("Prepare the version and OAuth credentials", "Developer", "Create a version in the Dev Dashboard. Enter your app's URL, select just the scopes your tools need and add the redirect URI from Composio. Release the version, then copy its client ID and secret into a Shopify OAuth2 auth config in Composio.", ["shopToolkit"], sources.shopToolkit.url),
       action("Set the app's allowed outbound addresses", "Developer", "In the Dev Dashboard open Settings, then IP allowlist. Use Composio's four current egress IPs if Composio Cloud calls the Admin API. Add your own egress if your backend also calls it. Test the list before enforcing it.", ["allowlist", "egress"], sources.egress.url),
       isPublic
-        ? action("Exercise a dev-store install, then submit", "Developer + Shopify", "Test installation, consent and one product read on a dev store. Confirm Public distribution, prepare the listing and reviewer instructions, then submit through the App Store review page. Track requests for changes there.", ["distribution", "shopToolkit", "review"], sources.review.url)
-        : action("Hand the install link to the store owner", "Merchant", "On the Partner app, confirm Custom distribution and generate the install link for this store. The owner installs it and grants the scopes. Connect the store in Composio using the permanent store subdomain, check for an Active connection and try one permitted read.", ["distribution", "shopToolkit"], sources.distribution.url),
+        ? action("Exercise a dev-store install, then submit", "Developer + Shopify", "Test consent and a product read on a dev store. Confirm Public distribution and complete App Store registration. Shopify lists a one-time US$19 fee per Partner account unless waived. Submit the listing and reviewer instructions.", ["distribution", "shopToolkit", "registration", "review"], sources.review.url)
+        : action("Hand the install link to the store owner", "Developer + merchant", "The developer confirms Custom distribution and generates the store's install link. The owner installs and grants the scopes. Connect the permanent store subdomain in Composio, check for an Active connection and try one permitted read.", ["distribution", "shopToolkit"], sources.distribution.url),
     ],
     blockers: [
       blocker("There is no Distribution card", "Check which organization owns the app. The Distribution card is for Partner-owned apps. Store-owned apps use the Installs card. Confirm ownership and audience before choosing a method.", ["distribution"]),
@@ -182,7 +187,7 @@ function shopifyGuide(isPublic) {
         "\nApp setting: allowlist the current Composio Cloud egress addresses" +
         (isPublic ? "\nReviewer steps: install, consent, connect store, read one product\nLogin details: share only through the private review form if needed" : "\nStore input: use the permanent subdomain only\nMerchant sign-off: installed and connected account shows Active"),
     },
-    evidence: ["shopToolkit", "distribution", "allowlist", "egress", ...(isPublic ? ["review"] : []), "dashboard"],
+    evidence: ["shopToolkit", "distribution", "allowlist", "egress", ...(isPublic ? ["registration", "review"] : []), "dashboard"],
     openQuestions: isPublic
       ? ["What will Shopify request on review of this exact app and listing? The review page gives no committed approval date."]
       : ["Will this app ever need to serve an unrelated merchant? Confirm before choosing distribution for this registration."],

@@ -116,11 +116,18 @@ function toolkitRecord(markdown,slug) {
     const d=site(l.url.hostname);
     return d!=='composio.dev' && d!=='composio.io' && !/\.(?:png|jpg|svg|webp|gif)$/i.test(l.url.pathname);
   });
-  return {name,authTypes,managed,section,refs,url:COMPOSIO+'/toolkits/'+slug};
+  // Some toolkits omit external links in their FAQ and only show the
+  // provider's official host in action reference URLs (e.g. file URL fields).
+  // Keep origins alone, and only accept an unambiguous exact brand match.
+  const domains=unique([...(markdown.matchAll(/https?:\/\/([a-z0-9.-]+)(?=[:/?#\s`)"']|$)/gi))]
+    .map(m=>publicUrl('https://'+m[1])).filter(Boolean).map(u=>site(u.hostname))
+    .filter(host=>normalize(host.split('.')[0])===normalize(slug)));
+  return {name,authTypes,managed,section,refs,domains,url:COMPOSIO+'/toolkits/'+slug};
 }
 
 function priority(link) {
   const path=link.url.pathname.toLowerCase(), text=link.title.toLowerCase();
+  if (specializedFlow(path+' '+text)) return 0;
   if (/\/oauth\b|\/oauth2\b|oauth.?2.*authenticat|register.*oauth|oauth.*(?:client|application)/.test(path+' '+text)) return 100;
   if (/oauth|open.?authorization/.test(path+' '+text)) return 95;
   if (/authenticat|authorization|register.*app|create.*integrat/.test(path+' '+text)) return 80;
@@ -134,9 +141,17 @@ function ranked(refs,root) {
     .filter(x=>x.score>0).sort((a,b)=>b.score-a.score || a.i-b.i);
 }
 function providerRoot(toolkit,slug) {
-  const candidate = toolkit?.refs.find(l=>normalize(site(l.url.hostname).split('.')[0])===slug);
+  const branded=(toolkit?.refs || []).filter(l=>normalize(site(l.url.hostname).split('.')[0])===slug);
+  const candidate = ranked(branded).find(l=>/developer|docs/i.test(l.url.hostname) && priority(l)>=80) || branded[0];
   if (candidate) return new URL('https://'+site(candidate.url.hostname));
+  if (toolkit?.domains.length===1) return new URL('https://'+toolkit.domains[0]);
   return null;
+}
+
+function specializedFlow(topic) {
+  // The requested guide is for connecting an end user's account to the app.
+  // A separate product surface or grant describes a different registration.
+  return /(?:^|\/)(?:mcp|saml|sso|client-credentials|machine-to-machine|server-to-server)(?:[\s/._-]|$)|\b(?:model context protocol|enterprise.managed authorization|client credentials grant|machine.to.machine|server.to.server|SAML SSO)\b/i.test(topic);
 }
 async function identifyByName(name,read) {
   const key=normalize(name);
@@ -169,7 +184,8 @@ function usefulPage(url,text) {
   const oauth=/\bOAuth(?:\s*2(?:\.0)?)?\b/i.test(content);
   const flows=/authorization code|authorization endpoint|token endpoint|redirect (?:URI|URL)|callback URL|client (?:ID|identifier)|register (?:an? |your )?(?:OAuth |developer )?(?:app|client)|refresh token|access token endpoint/i.test(content);
   const docPath=/oauth|authenticat|authoriz|developer|reference|integrations?\/build|api\b/i.test(url.host+url.pathname+' '+title);
-  return {url,title,raw,markdown,content,oauth:oauth&&flows&&docPath};
+  const index=/\/(?:llms(?:-full)?\.txt|[^/]*sitemap[^/]*\.xml)$/.test(url.pathname);
+  return {url,title,raw,markdown,content,oauth:oauth&&flows&&docPath&&!index&&!specializedFlow(url.pathname+' '+title)};
 }
 async function readProvider(u,read) {
   const page=await read(READER+u.href,4700);
@@ -283,6 +299,24 @@ function setupNote(doc,rank) {
   return {title:'Provider note on '+topic,body:'“'+text+'”'};
 }
 
+function toolkitScopes(section='') {
+  let scopeSection=false,flagRequirement=null;
+  const general=[];
+  for(const line of section.split('\n')) {
+    if(/^#/.test(line)) { scopeSection=/^#{2,5}\s+(?:oauth\s+)?(?:scopes?|permissions?)\s*$/i.test(line);continue; }
+    for(const sentence of line.split(/(?<=[.!?])\s+(?=[A-Z])/)) {
+      const condition=sentence.match(/\bwhen\s+`([a-z][a-z_0-9]{1,45})`\s+is enabled\b.{0,220}?\b(?:must have|requires?)\s+(?:the\s+)?`([a-z][a-z0-9_.:-]{0,60})`\s+scope/i);
+      if(condition && !flagRequirement) flagRequirement={feature:condition[1],permission:condition[2]};
+      if (/\b(?:when|if|unless|only|example|optional)\b/i.test(sentence)) continue;
+      if (!scopeSection && !/\b(?:default (?:auth config|scopes?)|available (?:oauth )?scopes?|supported (?:oauth )?scopes?)\b/i.test(sentence)) continue;
+      for(const [,value] of sentence.matchAll(/`([a-z][a-z0-9.:_-]{1,55})`/g)) {
+        if (/^(?:read|write|admin|openid|email|profile|offline_access)$|[.:]/.test(value)) general.push(value);
+      }
+    }
+  }
+  return {listed:unique(general).slice(0,6),flagRequirement};
+}
+
 function makeGuide(identity,toolkit,root,pages,managedDoc) {
   const name=toolkit?.name || (identity.explicit ? site(root.hostname) : identity.name);
   const domain=root ? site(root.hostname) : '';
@@ -315,9 +349,7 @@ function makeGuide(identity,toolkit,root,pages,managedDoc) {
   const liveUrl=doc?.url.href || toolkit?.url || root?.href || undefined;
   const setupText=plain(toolkit?.section || '');
   const documentation=doc?.content || '';
-  const scopeTokens=unique([...(toolkit?.section || '').matchAll(/^.*(?:scope|permission).*$/gim)].slice(0,8)
-    .flatMap(m=>[...m[0].matchAll(/`([a-z][a-z0-9.:_-]{1,55})`/g)].map(x=>x[1]))
-    .filter(x=>/^(?:read|write|admin|openid|email|profile|offline_access)$|[.:]/.test(x))).slice(0,6);
+  const scopeInfo=toolkitScopes(toolkit?.section);
   const hasCallback=/redirect (?:URI|URL)|callback URL|oauth.redirect.uri/i.test(setupText+' '+documentation);
   const hasPkce=/\bPKCE\b|Proof Key for Code Exchange/i.test(documentation);
   const pkceS256=hasPkce && /(?:code.challenge.method|PKCE)[^.!?]{0,95}\bS256\b|\bS256\b[^.!?]{0,95}\bPKCE\b/i.test(documentation);
@@ -378,9 +410,12 @@ function makeGuide(identity,toolkit,root,pages,managedDoc) {
     if (note) addBlock(managed ? note.title+' for your own client' : note.title,note.body,providerSource);
   }
   if (userOauth || providerOnly) {
-    if (scopeTokens.length) addBlock('Choose scopes for the pilot','The toolkit mentions '+scopeTokens.join(', ')+'. Match the permissions to one pilot action and check the actual consent screen.',catalogSource);
-    const requirements=['Pilot action:','Customer account or workspace:','Resource to test:'];
-    if (scopeTokens.length) requirements.push('Candidate permissions from the toolkit: '+scopeTokens.join(', '));
+    if (scopeInfo.listed.length) addBlock('Map the pilot action to its permissions','The toolkit’s scope documentation lists '+scopeInfo.listed.join(', ')+'. Check the exact action and the permissions offered on consent before choosing scopes.',catalogSource);
+    if (scopeInfo.flagRequirement) {
+      const {feature,permission}=scopeInfo.flagRequirement;
+      addBlock('A permission tied to one feature','Enabling '+feature+' requires '+permission+'. Check this requirement only if the pilot uses that feature.',catalogSource);
+    }
+    const requirements=['Pilot action:','Permission required by that action:','Customer account or workspace:','Resource to test:'];
     if (!managed && hasCallback) requirements.push('Exact redirect URI from this auth configuration:');
     if (!managed && endpoints.length) requirements.push('Documented requests:',...endpoints);
     requirements.push('Consent owner:','Test result:');
@@ -401,11 +436,12 @@ export async function research(query,{fetcher=fetch,onProgress=()=>{}}={}) {
   const records=await Promise.all(slugs.map(async slug=>toolkitRecord(await read(COMPOSIO+'/toolkits/'+slug+'.md'),slug)));
   let toolkit=records.find(Boolean) || null;
   let root=identity.url || providerRoot(toolkit,identity.slug);
-  if (!root && (!toolkit || toolkit.refs.length)) {
+  if (!root) {
     onProgress('Resolving the official provider website');
     root=await identifyByName(identity.name,read);
   }
-  if (identity.explicit && toolkit && !toolkit.refs.some(l=>sameSite(l.url,identity.url))) {
+  if (identity.explicit && toolkit && !toolkit.refs.some(l=>sameSite(l.url,identity.url)) &&
+      !(toolkit.domains.length===1 && toolkit.domains[0]===site(identity.url.hostname))) {
     // A matching first label alone cannot identify two brands on different TLDs.
     const official=await identifyByName(toolkit.name,read);
     if (!official || !sameSite(official,identity.url)) toolkit=null;

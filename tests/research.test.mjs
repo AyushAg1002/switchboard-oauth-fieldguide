@@ -39,6 +39,15 @@ test('key-only record limits its claim to toolkit coverage',async()=>{
   assert.match(g.summary,/does not establish/);
   assert.ok(g.openQuestions.length);
 });
+test('an official host in the action reference resolves the app; a conditional scope stays out of the handoff',async()=>{
+  const doc=record({name:'Figma',auth:'OAUTH2, API_KEY',refs:'### Why does fetching variables need a different permission?\nWhen `include_variables` is enabled, the connected account must have the `file_variables:read` scope.'})+
+    '### Read a file\nThe file URL looks like https://www.figma.com/design/FILE_KEY.';
+  const f=fixture({[catalog+'figma.md']:doc});
+  const g=await research('Figma',{fetcher:f.fetcher});
+  assert.equal(g.domain,'figma.com');assert.equal(g.routeLabel,'Managed OAuth');
+  assert.doesNotMatch(g.artifact.text,/file_variables:read/);
+  assert.ok(g.blockers.some(b=>b.body.includes('Enabling include_variables requires file_variables:read.')));
+});
 test('same brand label on an unrelated domain cannot inherit its managed client',async()=>{
   const f=fixture({[catalog+'acme.md']:record({refs:'Go to [Acme apps](https://acme.com/settings/apps).'}),[reader+'https://acme.dev/']:page('https://acme.dev/','Another Acme','Sign in to track your time.')});
   const g=await research('acme.dev',{fetcher:f.fetcher});
@@ -50,6 +59,19 @@ test('a third-party social-login OAuth link does not make the app a provider',as
   const g=await research('violettools.org',{fetcher:f.fetcher});
   assert.equal(g.routeLabel,'OAuth unconfirmed');
   assert.ok(!f.seen.some(x=>x.includes('accounts.google.com')));
+});
+test('an enterprise MCP guide and a client-credentials grant cannot establish a general customer OAuth flow',async()=>{
+  for(const [path,title] of [['guides/mcp/enterprise-managed-authorization','Enterprise-managed authorization'],['guides/client-credentials','Client credentials grant']]) {
+    const u='https://developers.violettools.org/'+path;
+    const f=fixture({[reader+u]:page(u,title,'Register an OAuth client and configure a redirect URI to obtain a token from the token endpoint.')});
+    const g=await research(u,{fetcher:f.fetcher});
+    assert.equal(g.routeLabel,'OAuth unconfirmed');assert.ok(!g.evidence.some(s=>s.id==='provider'));
+  }
+});
+test('a documentation index supplies links, never primary evidence itself',async()=>{
+  const url='https://developers.violettools.org/llms.txt',auth='https://developers.violettools.org/guides/oauth';
+  const f=fixture({[reader+url]:page(url,'Developer guides','OAuth clients use an authorization code and a redirect URI.\n[OAuth guide]('+auth+')'),[reader+auth]:page(auth,'OAuth guide','Register an OAuth client and configure its callback URL.')});
+  const g=await research(url,{fetcher:f.fetcher});assert.equal(g.evidence.find(x=>x.id==='provider')?.url,auth);
 });
 test('outside the catalog, a provider documentation index leads to live OAuth steps',async()=>{
   const root='https://violettools.org/',docs=root+'developers/oauth';
