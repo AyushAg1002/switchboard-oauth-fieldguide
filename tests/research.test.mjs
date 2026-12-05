@@ -95,7 +95,7 @@ test('navigation and isolated code samples do not establish OAuth support',async
 });
 test('ranked notes quote a self-contained provider sentence with its citation',async()=>{
   const u='https://violettools.org/developers/oauth';
-  const f=fixture({[reader+u]:page(u,'OAuth setup','Violet supports OAuth for authorization code grants.\nRequired if PKCE is used during the authorization request.\nRegister an OAuth client and configure the redirect callback URL in your developer dashboard.')});
+  const f=fixture({[reader+u]:page(u,'OAuth setup','Violet supports OAuth for authorization code grants.\nRequired if PKCE is used during the authorization request.\nThe client secret, obtained during app registration.token required String.\nRegister an OAuth client and configure the redirect callback URL in your developer dashboard.')});
   const g=await research(u,{fetcher:f.fetcher});
   const note=g.blockers.find(b=>b.title.startsWith('Provider note'));
   assert.ok(note);assert.deepEqual(note.sourceIds,['provider']);

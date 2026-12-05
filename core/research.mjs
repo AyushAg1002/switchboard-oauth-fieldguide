@@ -260,6 +260,7 @@ function setupNote(doc,rank) {
   const candidates=[];
   for (const line of doc.raw.split('\n').slice(0,350)) {
     if (/^(?:\s*$|\s*[#|!]|\s*\[[^\]]+\]\([^)]+\)\s*$)/.test(line)) continue;
+    if (/\b(?:required|optional)\s+(?:string|boolean|integer|array|object|enumerable)\b|[.!?][a-z_]+\s+(?:required|optional)\b/i.test(line)) continue;
     const body=unescapeHtml(line.replace(/^\s*(?:>\s*|[-*]\s+|\d+\.\s+)?/,'')
       .replace(/\[([^\]]+)\]\([^)]+\)/g,'$1').replace(/[*`]/g,'').replace(/<[^>]+>/g,' ').replace(/\s+/g,' ').trim());
     for (const sentence of body.split(/(?<=[.!?])\s+(?=[A-Z“"])/)) {
@@ -385,6 +386,7 @@ function makeGuide(identity,toolkit,root,pages,managedDoc) {
     requirements.push('Consent owner:','Test result:');
     artifact={title:'Pilot handoff',text:requirements.join('\n')};
     openQuestions.push('Does the customer require an administrator to consent to this specific permission set?');
+    openQuestions.push('Does this connection support the exact action, account type, and permissions your pilot needs? Verify with a real action.');
     openQuestions.push(statedWait && !managed ? 'Does the provider’s published review window apply to your distribution route?' : 'The sources checked here do not establish an approval duration for this use case.');
   } else openQuestions.push('Can an external developer register an OAuth client for this product and distribution model?');
   if (!doc && !knownNonOauth) openQuestions.push('Provider-side registration requirements were not independently confirmed from public developer documentation.');
