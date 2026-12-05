@@ -48,6 +48,7 @@ export function createResearchHandler({lookup=research, synthesize=synthesizeGui
     if (cached) return new Response(new Blob([event({type:"progress",message:"Opening the recent research for this provider"}),event({type:"result",guide:cached.guide})]),{headers});
     if (!running.has(key) && running.size>=4) return fail("Four providers are being researched. Try again in a moment.",429);
     let job = running.get(key);
+    if (job && job.listeners.size >= 32) return fail("This provider is receiving many requests. Try again shortly.",429);
     const isNew = !job;
     if (isNew) { job = {listeners:new Set(),last:null}; running.set(key,job); }
     let listener;
