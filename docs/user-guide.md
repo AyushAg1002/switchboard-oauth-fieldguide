@@ -14,13 +14,26 @@ On desktop, **In this guide** is the section list on the left. On a phone it is 
 
 ## Walk through an unfamiliar app
 
-Try Notion first, then repeat the exercise with an app of your choice outside the three reviewed examples.
+Try Notion first, then bring an app outside the three reviewed examples. This walkthrough moves from a managed pilot to registering a client for an integration that needs its own identity.
 
-1. From the home page or **New lookup**, enter `https://developers.notion.com/docs/authorization` and select **Find guide**. **Try Notion** starts the same request in one click. Watch the activity beneath the search field. A recently documented result can be reused for up to four hours on the same running service instance.
-2. Look for **Research guide**, then read the route, the next action and its owner. In a signed-out check on December 5, 2026, this URL produced **Managed OAuth**, **Start a managed Notion connection** and **Developer**. The service consults public sources, so compare the current findings with the linked evidence.
-3. Select **Lookup activity** to revisit the progress messages received in this browser, including a cache message if a recent result was reused. To verify an instruction, select its numbered citation and then the title in that evidence row. In the December 5 check, the two documented entries were *Notion authentication in Composio* and *How managed OAuth works*. They supported the managed route. Native provider approval requirements still warranted a separate check.
-4. Select **Share guide**, then **Copy link**. Open the complete URL in a private window or another browser. Confirm **Shared snapshot**, the research date, the same next action and the same sources. In the mobile check, the snapshot opened without another research request. For a technical check, open the browser network panel before loading the link and filter for `/api/research`.
-5. For a second app, decide whether the sources establish how an **external developer** gets an OAuth client. A sign-in page for the provider’s own customers answers a different question. If the guide cannot establish the route, give it a public developer or partner documentation URL using **Research URL**.
+1. From the home page or **New lookup**, enter `https://developers.notion.com/docs/authorization` and select **Find guide**. **Try Notion** submits the same URL. Watch the activity below the search field. A recent documented result can be reused for up to four hours on the same running service instance.
+2. Read **Research guide**, **Next action** and its owner. Select **Lookup activity** to revisit the progress messages. To verify a claim, select its numbered citation and open the source title. For a managed pilot, check what permissions Composio’s client offers and who can authorize the test resource.
+3. When **OAuth client** offers both choices, select **Register my own client**. The selected button continues to identify the visible guide while the new route is researched. You can select **Cancel** to stop waiting. If the lookup fails or cannot confirm the requested route, read the message and use **Retry this route**. After success, check the new route, next action and worksheet.
+4. Repeat with another app name or its official website. The two choices appear when research supports both a managed client and developer-owned registration. A guide can show a single route, or report **OAuth unconfirmed**. If it asks for more evidence, supply a public developer document with **Research URL**. A product login page alone does not establish that external developers can register a client.
+
+In our signed-out Notion check on December 5, 2026, **Use Composio’s client** gave the developer **Start a managed Notion connection**. **Register my own client** changed the route to **Your own OAuth client**, the next action to **Open Notion developer settings**, and the setup material to **OAuth registration worksheet**. Use the portal linked in your current result and check its requirements for your intended audience.
+
+### Complete the worksheet and share the right item
+
+| What you need to send | How to prepare it |
+| --- | --- |
+| A managed pilot plan | Go to **Setup material** and edit **Handoff draft**. Add the agent action, the test resource, who will consent and what you expect to observe. Use **Copy handoff** to put the edited text on your clipboard. |
+| A developer-owned registration plan | Open **Registration draft** in the **OAuth registration worksheet**. Compare its sourced portal and redirect instructions with your actual auth configuration. Record the registration owner, minimum permissions, pilot audience and observed test result. Use **Copy worksheet**. |
+| The research behind either choice | With the desired route selected, use **Share guide**, then **Copy link**. A recipient sees a **Shared snapshot** with that route, research date, next action, sources and the original worksheet. Selecting another client mode in the recipient’s browser starts a separate lookup. |
+
+Copy any edits you want to keep before switching routes or leaving the guide. Draft text stays in the open guide. Use nonsecret descriptions and keep client secrets, tokens and authorization codes in your own tools.
+
+**Check the handoff in a private window.** Add `Read one demo page` to the registration draft, select **Copy worksheet** and paste into a local editor. Confirm the phrase appears. Next, open the guide’s **Copy link** URL in a private window. Confirm the same client mode and source-backed worksheet appear, then search the draft for your phrase. In the desktop-to-mobile check, the edited text appeared only in the copied worksheet. Opening the snapshot made zero research requests. To check the latter, filter the browser network panel for `/api/research` before opening the link.
 
 ## Compare the six reviewed scenarios
 
@@ -49,6 +62,7 @@ Switchboard researches public sources and prepares material for the handoff. The
 | --- | --- |
 | A teammate needs your reviewed scenario | Choose **Share guide** after selecting the use case. A `#/guide/` link opens that branch of the library. The library can be updated over time. |
 | A teammate needs the findings you saw today | Share the `#/snapshot/` link. It carries a dated copy of the research in the part after the hash. Anyone holding the link can forward or edit that content. Check the cited pages when acting on a sensitive requirement. Use **New lookup** for another investigation. |
+| An older snapshot has no **OAuth client** choices | Use **New lookup** with a public provider name or documentation URL. If the new result also shows one route, inspect its evidence before choosing a different registration path. |
 | A link opens an error or an unavailable scenario | Recopy the entire link, including the hash. When a known provider’s scenario is unavailable, choose one of the offered use cases. Only the selected route should open. If clipboard access fails, select the visible **Guide link** and copy it manually. |
 | An app name is ambiguous or the guide says **OAuth unconfirmed** | Supply the official HTTPS developer documentation in the guide when prompted. Some partially sourced guides put **Research an official provider document** under **Evidence**. If the only instructions sit in a partner portal, ask its owner for the registration requirements. |
 | The guide identifies API keys or machine-to-machine authentication | Read the cited authentication method and check whether it can serve the customer’s intended action. For per-user consent, ask the provider for its external developer OAuth policy. |

@@ -2,7 +2,7 @@
 
 [Open the OAuth field guide](https://switchboard-oauth-fieldguide.ayush-agarwal542904.chatgpt.site)
 
-Switchboard helps an agent builder get a first customer connected. Enter an app name or official website, or start with Slack, Google Drive and Shopify. Each reviewed example has two scenarios whose permission or distribution requirements change the recommended path.
+Switchboard helps an agent builder get a first customer connected. Enter an app name or official website, or start with Slack, Google Drive and Shopify. Each reviewed example has two scenarios whose permission or distribution requirements change the recommended path. For live guides where both options are documented, choose a managed client or research registration of your own OAuth client.
 
 ## Run locally
 
@@ -20,6 +20,7 @@ Open http://127.0.0.1:4173. Run `npm test` for the regression suite and `npm run
 - Start with the next action and its owner. Keep hands-on estimates separate from provider approval waits.
 - Check the managed Composio route before asking a developer to register an OAuth client.
 - Show scope and distribution choices where they change what the developer can ship. A registered provider app can serve many users, each with an independent connection and consent.
+- Offer an editable local pilot or registration worksheet. Copy its contents for a handoff; local edits are not included in the shared guide snapshot.
 - Keep dated evidence beside instructions. Setup observations, documented requirements and unresolved questions have separate labels.
 - Share a compressed guide snapshot in the URL fragment. A fresh browser can open the same research without another provider fetch or model call. The link contains public guide content and has a validated size limit.
 
