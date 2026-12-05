@@ -129,6 +129,7 @@ export async function copyText(value: string) {
 export function GuideReader({
   guide,
   fromSnapshot,
+  lookupActivity,
   example,
   selectedOption,
   onChoose,
@@ -138,6 +139,7 @@ export function GuideReader({
 }: {
   guide: Guide;
   fromSnapshot: boolean;
+  lookupActivity: string[];
   example?: Example;
   selectedOption: string;
   onChoose: (id: string, option: string) => void;
@@ -254,6 +256,21 @@ export function GuideReader({
                 >
                   {counts.join(" · ") || "No confirmed sources"}
                 </button>
+                {lookupActivity.length > 0 && !fromSnapshot && (
+                  <button
+                    type="button"
+                    className="evidence-summary"
+                    onClick={() => {
+                      const detail = document.getElementById(
+                        "lookup-activity",
+                      ) as HTMLDetailsElement | null;
+                      if (detail) detail.open = true;
+                      jump("lookup-activity");
+                    }}
+                  >
+                    Lookup activity
+                  </button>
+                )}
               </div>
               <div className="reader-title">
                 <ProviderMark exampleId={example?.id} small />
@@ -461,6 +478,20 @@ export function GuideReader({
             <h2>
               Evidence <span className="count">{guide.evidence.length}</span>
             </h2>
+            {lookupActivity.length > 0 && !fromSnapshot && (
+              <details
+                id="lookup-activity"
+                tabIndex={-1}
+                className="refine-source lookup-log"
+              >
+                <summary>Activity received during this lookup</summary>
+                <ol>
+                  {lookupActivity.map((message) => (
+                    <li key={message}>{message}</li>
+                  ))}
+                </ol>
+              </details>
+            )}
             {guide.evidence.length ? (
               <ol className="source-list">
                 {guide.evidence.map((ev, i) => (

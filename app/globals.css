@@ -1953,6 +1953,28 @@ section[id],
 .field-notes {
   margin-top: 10px;
 }
+.sample-lookup {
+  padding: 0 3px;
+  background: none;
+  border: 0;
+  color: var(--accent);
+  font-size: inherit;
+  font-weight: 650;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.help-guide {
+  margin-top: 16px;
+}
+.lookup-log {
+  margin: 0 0 12px;
+}
+.lookup-log ol {
+  margin: 8px 0 0;
+  padding-left: 22px;
+  font-size: 14px;
+  color: var(--sub);
+}
 .recovery-options {
   margin-top: 9px;
 }

@@ -163,10 +163,11 @@ async function indexedToolkit(identity,read) {
 
 function priority(link) {
   const path=link.url.pathname.toLowerCase(), text=link.title.toLowerCase();
-  if (specializedFlow(path+' '+text)) return 0;
+  if (specializedFlow(path+' '+text) || /\/(?:changelog|change-log|release-notes|whats-new)(?:\/|$)/.test(path)) return 0;
   if (/\/oauth\b|\/oauth2\b|oauth.?2.*authenticat|register.*oauth|oauth.*(?:client|application)/.test(path+' '+text)) return 100;
   if (/oauth|open.?authorization/.test(path+' '+text)) return 95;
   if (/authenticat|authorization|register.*app|create.*integrat/.test(path+' '+text)) return 80;
+  if (/getting[-\s]+started|developer quickstart/.test(path+' '+text)) return 65;
   if (/llms\.txt/.test(path)) return 60;
   if (/\/en\/sitemap\.xml/.test(path)) return 58;
   if (/developer|(?:^|\.)docs\.|api documentation|integration doc|api settings/i.test(link.url.hostname+' '+text+' '+path)) return 55;
@@ -221,7 +222,7 @@ function usefulPage(url,text) {
   const oauth=/\bOAuth(?:\s*2(?:\.0)?)?\b/i.test(content);
   const flows=/authorization code|authorization endpoint|token endpoint|redirect (?:URI|URL)|callback URL|client (?:ID|identifier)|register (?:an? |your )?(?:OAuth |developer )?(?:app|client)|refresh token|access token endpoint/i.test(content);
   const docPath=/oauth|authenticat|authoriz|developer|reference|integrations?\/build|api\b/i.test(url.host+url.pathname+' '+title);
-  const index=/\/(?:llms(?:-full)?\.txt|[^/]*sitemap[^/]*\.xml)$/.test(url.pathname);
+  const index=/\/(?:llms(?:-full)?\.txt|[^/]*sitemap[^/]*\.xml)$|\/(?:changelog|change-log|release-notes|whats-new)(?:\/|$)/i.test(url.pathname);
   const providerRole=/\b(?:act(?:ing|s)? as (?:an? |the )?OAuth2? provider|(?:our|the) [\w.-]+ API (?:supports|uses) OAuth|users? (?:can|may) authorize (?:your|the) (?:application|app))\b/i.test(content);
   const externalSignIn=/\/(?:social-login|social-identity-providers|external-identity-providers)(?:\/|$)/i.test(url.pathname) ||
     /\b(?:supports?|uses?)\s+(?:3rd|third)[- ]party authentication\s+(?:via|using)\b|\b(?:configur(?:e|ed)|register(?:ed)?)\s+(?:in|on|with)\s+(?:the |your |an? )?(?:3rd.party|third.party|external)\s+(?:authentication server|identity provider)\b/i.test(content);
@@ -253,9 +254,17 @@ async function publicPages(root,entry,toolkit,read) {
   const supplied=entry && entry.pathname!=='/' ? entry : null;
   const catalogue=ranked(toolkit?.refs || [],root);
   const first=unique([supplied?.href,catalogue[0]?.url.href,root.href]).slice(0,2).map(s=>new URL(s));
+  async function finish() {
+    if (!found.some(p=>p.oauth) || found.some(p=>pilotPolicy(p) || reviewPolicy(p))) return found;
+    const candidates=found.filter(p=>p.oauth).flatMap(p=>links(p.raw,p.url)).filter(l=>sameSite(l.url,root) &&
+      !seen.has(l.url.href) && !specializedFlow(l.url.pathname+' '+l.title));
+    const lead=candidates.find(l=>/\b(?:app(?:lication)? (?:review|approval|verification)|quota modes?|developer mode|development mode|app distribution|athlete capacity|test.user limits?)\b/i.test(l.title+' '+l.url.pathname.replace(/[-_/]/g,' ')));
+    if (lead) await wave([lead.url]);
+    return found;
+  }
   await wave(first);
-  if (found.some(p=>p.oauth)) return found;
-  if (supplied && toolkit?.authTypes.some(x=>/^OAUTH/.test(x)) && found.some(p=>pilotPolicy(p))) return found;
+  if (found.some(p=>p.oauth)) return finish();
+  if (supplied && toolkit?.authTypes.some(x=>/^OAUTH/.test(x)) && found.some(p=>pilotPolicy(p) || reviewPolicy(p))) return found;
   function discoveries() {
     return ranked(found.flatMap(p=>links(p.raw,p.url)),root).filter(l=>!seen.has(l.url.href));
   }
@@ -284,7 +293,7 @@ async function publicPages(root,entry,toolkit,read) {
       await wave(discoveries().filter(x=>x.score>=80).slice(0,2).map(x=>x.url));
     }
   }
-  return found;
+  return finish();
 }
 
 function protocolEndpoints(doc) {
@@ -312,13 +321,42 @@ function providerWait(doc) {
   return match?.[1] || '';
 }
 
-function pilotPolicy(page) {
-  if (!/quota|develop(?:ment|er)[-\s]+mode|distribution|publishing|app[-\s]+review|eligibility|sandbox/i.test(page.url.pathname+' '+page.title)) return null;
+function reviewPolicy(page) {
+  const topic=page.url.pathname+' '+page.title;
+  if (!/distribut|publish|marketplace|listing|(?:app|application)[-\s/]+(?:review|approval)|approval[-\s]+process/i.test(topic)) return null;
   const facts=[];
+  const audience='(?:public|private|beta|internal|unlisted)';
+  const rules=new RegExp('\\b('+audience+'(?:\\s+(?:and|or)\\s+'+audience+')?)\\s+(?:OAuth\\s+)?(?:apps?|applications?|integrations?)\\s+(do not require|require|undergo|must undergo)\\s+(?:(?:an?|the|dedicated|provider|app)\\s+){0,3}review\\b','ig');
+  for (const raw of page.raw.split('\n')) {
+    const callout=raw.match(/^\s*>\s*(\[[^\]]+\]\([^)]+\).+)$/);
+    if (/^\s*>/.test(raw) && (!callout || !links(callout[1],page.url).some(l=>sameSite(l.url,page.url)))) continue;
+    if (/^\s*[#|]|^\s*(?:for example|example:)|^\s*[-*]?\s*\[[^\]]+\]\([^)]+\)\s*$/i.test(raw)) continue;
+    for (const [,group,action] of plain(callout?.[1] || raw).matchAll(rules)) {
+      const scope=group[0].toUpperCase()+group.slice(1).toLowerCase();
+      facts.push(scope+' apps '+(action.toLowerCase()==='do not require'?'can skip':'require')+' provider review.');
+    }
+  }
+  const duration=providerWait(page);
+  const listing=/marketplace|listing|app[-\s]+store/i.test(topic);
+  return facts.length || duration ? {page,body:unique(facts).join(' '),duration,listing} : null;
+}
+
+function pilotPolicy(page) {
+  if (!/quota|develop(?:ment|er)[-\s]+mode|distribution|publishing|app[-\s]+review|eligibility|sandbox|rate[-\s]+limits?|getting[-\s]+started/i.test(page.url.pathname+' '+page.title)) return null;
+  const facts=[];
+  let heading='';
   for(const raw of page.raw.split('\n')) {
-    if (/^\s*[#|]|^\s*[-*]?\s*\[/.test(raw)) continue;
+    if (/^\s*#/.test(raw)) { heading=plain(raw);continue; }
+    if (/^\s*[>|]|^\s*[-*]?\s*\[[^\]]+\]\([^)]+\)\s*$/.test(raw)) continue;
     const line=plain(raw);
-    if (!/\bdevelopment mode\b/i.test(line) || /\b(?:for example|suppose)\b/i.test(line)) continue;
+    if (/\b(?:for example|suppose)\b/i.test(line)) continue;
+    const initial=line.match(/\bnew(?:ly created)? (?:OAuth )?(?:apps?|applications?) (?:will have|have|start with) an? (athlete|user|tester|member|account) capacity of (\d{1,6})\b/i);
+    if (initial) facts.push('A newly registered app starts with capacity for '+initial[2]+' '+initial[1]+(initial[2]==='1'?'':'s')+'.');
+    const ceiling=line.match(/\b(?:scale|grow|expand) beyond (\d{1,6}) connected (athletes|users|testers|members|accounts)\b[^.]{0,100}\bsubmit (?:your|the) (?:app|application) for review\b/i);
+    if (ceiling) facts.push('Submit the app for review to connect more than '+ceiling[1]+' '+ceiling[2]+'.');
+    const signup=line.match(/\b[Aa]n? ([A-Z][\w-]*(?:\s+[A-Z][\w-]*){0,2}) (subscription|membership|plan) is (?:a prerequisite|required) for (?:creating|registering) an? (?:OAuth )?app(?:lication)?\b/);
+    if (signup) facts.push('Registering a client requires a '+signup[1]+' '+signup[2]+'.');
+    if (!/\bdevelopment mode\b/i.test(line) && !/^development mode$/i.test(heading)) continue;
     const owner=line.match(/\bapp(?:lication)? owner (?:must have|needs?) an? ([\p{L}\d][\p{L}\d &-]{1,45}?) (account|subscription|membership|plan)\b/iu);
     if (owner) facts.push('The development-mode owner needs a '+owner[1]+' '+owner[2]+'.');
     const audience=line.match(/\bup to (\d{1,6})\s+(?:authenticated\s+)?(?:[\p{L}\d&.-]+\s+){0,2}users?\s+(?:can|may)\s+use\s+an?\s+app\s+(?:that is\s+)?in\s+development mode\b/iu);
@@ -403,6 +441,7 @@ function makeGuide(identity,toolkit,root,pages,managedDoc) {
   const score=page=>protocolEndpoints(page).length*3 + (registrationPortal(page,null,root)?2:0) + (providerWait(page)?2:0);
   const doc=verified.sort((a,b)=>score(b)-score(a))[0], home=pages.find(p=>p.url.pathname==='/');
   const pilot=pages.map(pilotPolicy).find(Boolean);
+  const review=pages.map(reviewPolicy).find(Boolean);
   const incoming=pages.find(p=>p.incoming);
   const evidence=[],steps=[],blockers=[],openQuestions=[];
   const catalogSource=toolkit ? ['catalog'] : [];
@@ -414,6 +453,8 @@ function makeGuide(identity,toolkit,root,pages,managedDoc) {
   if (doc) source('provider',doc.title,doc.url.href,'The developer documentation describes OAuth and the integration’s authorization flow.');
   if (!doc && incoming) source('signin',incoming.title,incoming.url.href,'This page configures an external identity provider for sign-in to the product.');
   if (pilot && pilot.page!==doc) source('pilot-policy',pilot.page.title,pilot.page.url.href,'Provider-published account eligibility or test-audience limits for a development-mode client.');
+  const reviewId=review?.page===doc?'provider':review?.page===pilot?.page?'pilot-policy':'review-policy';
+  if (review && reviewId==='review-policy') source(reviewId,review.page.title,review.page.url.href,'The provider describes review requirements for a particular distribution route.');
   if (!doc && home) source('website',home.title,home.url.href,'The public website was reachable. This page did not establish OAuth client registration.','Unverified');
   const addStep=(title,owner,body,url,sourceIds=[])=>steps.push({title,owner,body,...(url?{url}:{}),sourceIds});
   const addBlock=(title,body,sourceIds=[])=>blockers.push({title,body,sourceIds});
@@ -435,7 +476,7 @@ function makeGuide(identity,toolkit,root,pages,managedDoc) {
   const hasPkce=/\bPKCE\b|Proof Key for Code Exchange/i.test(documentation);
   const pkceS256=hasPkce && /(?:code.challenge.method|PKCE)[^.!?]{0,95}\bS256\b|\bS256\b[^.!?]{0,95}\bPKCE\b/i.test(documentation);
   const endpoints=protocolEndpoints(doc);
-  const statedWait=providerWait(doc);
+  const statedWait=review?.duration || providerWait(doc);
   let routeLabel,summary,difficulty,effort,wait,artifact;
   if (managed) {
     routeLabel='Managed OAuth'; difficulty='Low for a pilot';
@@ -455,7 +496,8 @@ function makeGuide(identity,toolkit,root,pages,managedDoc) {
   } else if (byo || providerOnly) {
     routeLabel=byo?'Your own OAuth client':'Provider OAuth';
     difficulty='Developer setup required'; effort='30–90 min · planning estimate';
-    wait=statedWait ? statedWait+' · provider review estimate' : 'No verified review timeline';
+    wait=statedWait && !review?.listing ? statedWait+' · provider estimate, confirm your route' :
+      review?.listing && statedWait?'Pilot wait unconfirmed':'No verified review timeline';
     summary=byo?'Register a '+name+' client, then put its credentials into a custom Composio auth config. The toolkit lists OAuth without a managed client.':
       'The provider documents an OAuth flow. Start with its developer registration process; a compatible Composio OAuth route has not been established by this lookup.';
     const registration=portal?'Open '+portal.url.hostname+portal.url.pathname+' and choose the workspace that should own the integration. Look for OAuth client registration.':
@@ -483,7 +525,14 @@ function makeGuide(identity,toolkit,root,pages,managedDoc) {
     routeLabel='OAuth unconfirmed';difficulty='Evidence incomplete';effort='Estimate pending documentation';wait='No verified review timeline';
     summary=root?'The lookup could not confirm a developer OAuth flow for '+name+'. A login page alone does not establish that the provider accepts external OAuth clients.':
       'An official provider domain and usable OAuth documentation could not be confirmed for “'+name+'”. A product website or a direct link to its developer docs will narrow the search.';
-    addStep(root?'Find the registration policy':'Confirm the provider website','Developer',root?'Open the provider site and look for developer authentication or partner access. Try this lookup again with the exact OAuth documentation URL.':'Search again with the provider’s official website. This avoids matching a different product with the same name.',root?.href,[]);
+    if (incoming) {
+      const apiLink=links(incoming.raw,incoming.url).find(l=>sameSite(l.url,incoming.url) && l.url.href!==incoming.url.href && /API (?:docs|documentation|reference|overview)/i.test(l.title));
+      addStep('Find the API authentication method','Developer','Open the product’s API reference and check whether an external app can register a client and obtain user consent. The sign-in instructions configure a separate identity provider.',apiLink?.url.href || (root?new URL(root.origin).href:undefined),['signin']);
+    } else if (identity.url?.pathname && identity.url.pathname!=='/') {
+      addStep('Check the submitted guide in a browser','Developer','Look for both an external app registration process and a customer authorization flow. If access requires a login, ask the provider for a public developer guide or its partner eligibility rules.',identity.url.href,[]);
+    } else {
+      addStep(root?'Find the registration policy':'Confirm the provider website','Developer',root?'Open the provider site and look for developer authentication or partner access. Try this lookup again with the exact OAuth documentation URL.':'Search again with the provider’s official website. This avoids matching a different product with the same name.',root?.href,[]);
+    }
     addBlock('Evidence could be behind a login','If the provider only publishes setup in a partner portal, request a link to the registration requirements and permission to register a test client.',[]);
     if (incoming) {
       summary='The provider documents how customers sign in to '+name+' with a separate identity provider. The public sources checked here do not establish how an external app can obtain permission to use the '+name+' API.';
@@ -494,7 +543,11 @@ function makeGuide(identity,toolkit,root,pages,managedDoc) {
     const note=setupNote(doc,rankEvidence);
     if (note) addBlock(managed ? note.title+' for your own client' : note.title,note.body,providerSource);
   }
-  if (pilot && (userOauth || providerOnly)) addBlock(managed?'If you register your own development client':'Check development-mode eligibility',pilot.body,[pilot.page===doc?'provider':'pilot-policy']);
+  if (pilot) addBlock(managed?'If you register your own development client':'Check development-mode eligibility',pilot.body,[pilot.page===doc?'provider':'pilot-policy']);
+  if (review && (userOauth || providerOnly)) {
+    const duration=review.duration?(review.listing?'The listed publishing-review estimate is ':'The provider’s review estimate is ')+review.duration+'. Match this to your intended distribution.':'';
+    addBlock(managed?'Review for a developer-owned client':review.listing?'Public listing review':'Review by distribution route',[review.body,duration].filter(Boolean).join(' '),[reviewId]);
+  }
   if (userOauth || providerOnly) {
     if (scopeInfo.listed.length) addBlock('Map the pilot action to its permissions','The toolkit’s scope documentation lists '+scopeInfo.listed.join(', ')+'. Check the exact action and the permissions offered on consent before choosing scopes.',catalogSource);
     if (scopeInfo.flagRequirement) {

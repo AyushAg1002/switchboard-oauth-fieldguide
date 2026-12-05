@@ -32,6 +32,9 @@ import { GuideReader, copyText } from "./guide-reader";
 import { type Example, type Guide, isGuide } from "./guide-types";
 
 const library = examples as Example[];
+const userGuideUrl =
+  "https://github.com/AyushAg1002/switchboard-oauth-fieldguide/blob/main/docs/user-guide.md";
+const notionDocsUrl = "https://developers.notion.com/docs/authorization";
 type Progress = {
   type: "progress" | "error" | "result";
   message?: string;
@@ -260,9 +263,11 @@ export default function Home() {
     nextOption: string,
     token: number,
     scroll: boolean,
+    activity: string[] = [],
   ) => {
     if (token !== version.current) return;
     clearStatus();
+    setMessages(activity);
     setGuide(next);
     setOption(nextOption);
     if (scroll) moveToTop(true);
@@ -314,11 +319,13 @@ export default function Home() {
       setQuery(value);
       setGuide(null);
       setOption("");
-      window.history.pushState(
-        null,
-        "",
-        window.location.pathname + window.location.search,
-      );
+      if (window.location.hash) {
+        window.history.pushState(
+          null,
+          "",
+          window.location.pathname + window.location.search,
+        );
+      }
       moveToTop();
     }
     const abort = new AbortController();
@@ -355,15 +362,20 @@ export default function Home() {
         throw new Error(message);
       }
       let found: Guide | null = null;
+      const activity: string[] = [];
       const consume = (line: string) => {
-        if (!line.trim() || ticket !== version.current) return;
+        if (found || !line.trim() || ticket !== version.current) return;
         const part: Progress = JSON.parse(line);
-        if (part.type === "progress" && part.message)
-          setMessages((previous) =>
-            previous.includes(part.message!)
-              ? previous
-              : [...previous, part.message!].slice(-8),
-          );
+        if (
+          part.type === "progress" &&
+          typeof part.message === "string" &&
+          part.message &&
+          !activity.includes(part.message)
+        ) {
+          activity.push(part.message);
+          if (activity.length > 8) activity.shift();
+          setMessages([...activity]);
+        }
         if (part.type === "error")
           throw new Error(
             part.message || "Research stopped before a guide was ready.",
@@ -395,7 +407,7 @@ export default function Home() {
         throw new Error(
           "The lookup ended before a guide was ready. Try again or enter the provider’s developer website.",
         );
-      await showGuide(found, "", ticket, true);
+      await showGuide(found, "", ticket, true, activity);
     } catch (err) {
       if (ticket !== version.current) return;
       setLookup("error");
@@ -481,6 +493,7 @@ export default function Home() {
             key={guide.id}
             guide={guide}
             fromSnapshot={fromSnapshot}
+            lookupActivity={messages}
             example={example}
             selectedOption={option}
             onChoose={choose}
@@ -548,6 +561,13 @@ export default function Home() {
                   {lookup === "idle" && (
                     <p className="search-help">
                       <Globe size={14} /> New apps are researched live.
+                      <button
+                        className="sample-lookup"
+                        type="button"
+                        onClick={() => void run(undefined, notionDocsUrl)}
+                      >
+                        Try Notion
+                      </button>
                     </p>
                   )}
                   {lookup !== "idle" && (
@@ -675,6 +695,9 @@ export default function Home() {
             Switchboard
           </span>
           <nav aria-label="Project resources">
+            <a href={userGuideUrl} target="_blank" rel="noreferrer">
+              User guide
+            </a>
             <a
               href="https://docs.composio.dev/toolkits/managed-auth"
               target="_blank"
@@ -728,6 +751,14 @@ export default function Home() {
               </section>
             </div>
           </div>
+          <a
+            className="text-link help-guide"
+            href={userGuideUrl}
+            target="_blank"
+            rel="noreferrer"
+          >
+            <BookOpen size={15} /> Read the user guide
+          </a>
         </Modal>
       )}
       {modal === "share" && guide && (

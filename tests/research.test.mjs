@@ -178,6 +178,28 @@ test('a separate official quota page can supply pilot eligibility without being 
   assert.match(policy.body,/Acme Plus/);assert.match(policy.body,/up to 5 users/);assert.match(policy.body,/allowlist/);
   assert.equal(g.evidence.find(s=>s.id==='pilot-policy').url,url);assert.ok(!g.evidence.some(s=>s.id==='provider'));
 });
+test('a linked listing policy gets its own citation and its review wait stays separate from the pilot',async()=>{
+  const doc='https://violettools.org/developers/oauth',policy='https://violettools.org/marketplace/app-review';
+  const f=fixture({[reader+doc]:page(doc,'OAuth clients','Register an OAuth client and configure its callback URL.\n[App review]('+policy+')'),
+    [reader+policy]:page(policy,'Marketplace app review','Public and unlisted apps undergo a dedicated review process.\nPrivate and beta apps do not require review.\nApp review typically takes 3–5 business days.\nSubmit your changes within 20 days.')});
+  const g=await research(doc,{fetcher:f.fetcher});assert.equal(g.wait,'Pilot wait unconfirmed');
+  const b=g.blockers.find(b=>b.title==='Public listing review');assert.match(b.body,/3–5 business days/);assert.doesNotMatch(b.body,/20/);
+  assert.match(b.body,/Private and beta apps can skip/);assert.equal(g.evidence.find(s=>s.id===b.sourceIds[0]).url,policy);
+});
+test('app-connection capacity and owner eligibility stay distinct from rate limits and commercial seats',async()=>{
+  const p='https://developer.acme.com/docs/rate-limits/';
+  const f=fixture({[catalog+'acme.md']:record({managed:'No',refs:'[Developer dashboard](https://developer.acme.com/dashboard)'}),
+    [reader+p]:page(p,'API rate limits','Newly created apps will have an athlete capacity of 1.\nIf you want to scale beyond 10 connected athletes you must submit your app for review.\n## Development mode\nThe app owner must have an Acme Plus account.\n## Commercial plans\nThe app owner must have an Acme Elite account. Up to 99 users receive commercial seats.\nThe rate limit is 200 requests per minute.')});
+  const g=await research(p,{fetcher:f.fetcher}),b=g.blockers.find(x=>x.title==='Check development-mode eligibility');
+  assert.match(b.body,/1 athlete/);assert.match(b.body,/more than 10 athletes/);assert.match(b.body,/Acme Plus/);assert.doesNotMatch(b.body,/99|200|Elite/);
+});
+test('failed documentation and incoming-only sign-in offer a specific human handoff',async()=>{
+  const u='https://violettools.org/developers/authentication';
+  const missing=await research(u,{fetcher:fixture({}).fetcher});
+  assert.equal(missing.next.title,'Check the submitted guide in a browser');
+  const incoming=fixture({[reader+u]:page(u,'OAuth sign-in','Violet supports third-party authentication via OpenID Connect on top of OAuth2. Configure the client ID in your external authentication server.\n[API reference](https://violettools.org/api/ref)')});
+  const g=await research(u,{fetcher:incoming.fetcher});assert.equal(g.next.url,'https://violettools.org/api/ref');assert.deepEqual(g.next.sourceIds,['signin']);
+});
 test('internal hosts, credentials, custom ports and non-HTTPS schemes never get fetched',async()=>{
   const f=fixture({});
   for(const value of ['http://127.0.0.1','https://[::1]','localhost','https://server.internal/a','https://a.nip.io/','javascript:alert(1)','https://login:pw@acme.com','https://acme.com:8443','file:///etc/hosts'])
