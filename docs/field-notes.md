@@ -1,0 +1,17 @@
+# Field notes
+
+Reviewed December 4–5, 2026. Each example follows one customer to a first usable connection. Estimated effort assumes the developer already has the relevant accounts and project permissions. It excludes building the underlying product and time spent waiting on someone else.
+
+| Check | Observation | Change to the guide |
+| --- | --- | --- |
+| Slack sender and event | The Slack toolkit acts as the connecting user. Standard supports sending a message, but omits the incoming-channel trigger. Legacy receives it and has lower limits. | Split the example by action. For posting, explicitly select Standard. For incoming messages, confirm workspace policy before investing in a Legacy pilot. [Toolkit](https://docs.composio.dev/toolkits/slack) · [Managed apps](https://docs.composio.dev/toolkits/managed-auth) |
+| Drive visibility | A live fetch of Google's discovery schema showed that both `files.get` and `files.list` accept `drive.file` and `drive.readonly`. The same API call can expose a different set of files. Composio's default also requests full Drive access. | Give the file-picker route its own scope and a test with a second, unselected file. Reserve the restricted-scope review work for features that actually need it. [API discovery](https://www.googleapis.com/discovery/v1/apis/drive/v3/rest) · [Scope definitions](https://developers.google.com/workspace/drive/api/guides/api-specific-auth) · [Toolkit setup](https://docs.composio.dev/toolkits/googledrive) |
+| Shopify installation | Picking Custom distribution commits the Partner app to that method. New external custom installs require an IP allowlist. Composio Cloud publishes its outbound IPs. | Collect the permanent store domain and choose the audience first. Check egress for every network that actually makes API calls. [Distribution](https://shopify.dev/docs/apps/launch/distribution/select-distribution-method) · [Shopify allowlist](https://shopify.dev/docs/apps/build/dev-dashboard/ip-allowlist) · [Composio egress](https://docs.composio.dev/docs/security/outbound-ips) |
+
+## Where the setup attempts stopped
+
+- Slack's public app-management page responded successfully. Calling `auth.test` with no token returned HTTP 200 with `ok: false` and `error: not_authed`. A connection check needs to inspect that body. An authenticated workspace is still needed to verify the sender and message event. [App management](https://api.slack.com/apps) · [Token check](https://slack.com/api/auth.test)
+- Google's Auth Platform sent the signed-out request to Google sign-in. We inspected its live API schema before that handoff. The Picker and whole-Drive end-to-end tests require a project, a test account and consent. [Cloud console](https://console.cloud.google.com/auth/overview)
+- Shopify's Dev Dashboard returned HTTP 406 to the scripted request. The registration, merchant consent and App Store review steps are sourced from Shopify and Composio. We did not observe a merchant install or submit an app. [Dev Dashboard](https://dev.shopify.com/dashboard) · [Shopify review](https://shopify.dev/docs/apps/launch/app-store-review/review-process)
+
+An Azure Sol worker drafted pre-consent acceptance checks from these findings. The final guides retain its questions about Slack sender identity, how an existing Drive file enters the grant, and whether the first Shopify merchant can install via the intended distribution method.

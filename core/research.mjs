@@ -1,0 +1,407 @@
+// Source discovery uses fixed egress destinations. Arbitrary provider sites are
+// read through Jina Reader; this server never opens a socket to a submitted host.
+const COMPOSIO = 'https://docs.composio.dev';
+const READER = 'https://r.jina.ai/';
+const WIKIDATA = 'https://www.wikidata.org/w/api.php';
+const normalize = value => value.toLowerCase().replace(/[^a-z0-9]/g, '');
+const invalid = () => new Error('Enter an app name or a public HTTPS website, such as linear.app.');
+const unique = values => [...new Set(values.filter(Boolean))];
+
+function publicUrl(value, base) {
+  try {
+    const u = new URL(value, base);
+    if (!['https:', 'http:'].includes(u.protocol) || u.username || u.password || u.port) return null;
+    const h = u.hostname.toLowerCase();
+    if (!/^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,63}$/.test(h) ||
+        /(?:^|\.)(?:localhost|local|internal|test|invalid|example|home|lan|onion)$/.test(h) ||
+        /(?:^|\.)(?:nip\.io|sslip\.io|localtest\.me|lvh\.me|local\.gdomain\.com)$/.test(h)) return null;
+    u.protocol = 'https:';
+    u.search = ''; u.hash = '';
+    return u;
+  } catch { return null; }
+}
+
+function site(host) {
+  const parts = host.toLowerCase().replace(/^www\./, '').split('.');
+  const three = /(?:\.(?:co|com|gov|org|ac|net)\.[a-z]{2}|\.(?:github\.io|pages\.dev|workers\.dev|vercel\.app|netlify\.app|web\.app|azurewebsites\.net))$/.test('.' + parts.join('.'));
+  return parts.slice(three ? -3 : -2).join('.');
+}
+function sameSite(a,b) { return site(a.hostname) === site(b.hostname); }
+function inputIdentity(input) {
+  if (typeof input !== 'string') throw invalid();
+  const q = input.trim();
+  if (!q || q.length > 240) throw invalid();
+  if (/[.:/\\@?#]/.test(q) || /^localhost$/i.test(q)) {
+    const u = publicUrl(/^[a-z]+:/i.test(q) ? q : 'https://' + q);
+    if (!u) throw invalid();
+    // A pasted product URL can contain a private document, user ID or invite.
+    // Retain only public-looking documentation paths; root discovery still works.
+    if (!/docs?|developers?|oauth|authenticat|integrations?|reference|guides?|\/api\b/i.test(u.hostname+u.pathname) ||
+        /\/(?:callback|invite|account|reset|session|private)\b|[a-z0-9_-]{45,}/i.test(u.pathname)) u.pathname='/';
+    const root = site(u.hostname);
+    const slug = normalize(root.split('.')[0]);
+    if (!slug) throw invalid();
+    return { name:root, url:u, slug, explicit:true };
+  }
+  if (q.length > 75 || !/^[\p{L}\p{N}][\p{L}\p{N} +&'’()_-]*$/u.test(q) || !normalize(q)) throw invalid();
+  return {name:q, slug:normalize(q), url:null, explicit:false};
+}
+
+function createReader(fetcher) {
+  const start = Date.now();
+  const visited = new Map();
+  async function load(address, ms) {
+    const remaining = Math.min(ms, 18500 - (Date.now() - start));
+    if (remaining < 250) return null;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), remaining);
+    let stream;
+    try {
+      const response = await fetcher(address, {redirect:'manual',signal:controller.signal,headers:{
+        accept:'text/markdown, text/html;q=0.9, application/json;q=0.8, */*;q=0.5',
+        'user-agent':'OAuthFieldguide/1.0 (public documentation research)',
+      }});
+      if (!response.ok || !response.body) { await response.body?.cancel(); return null; }
+      const decoder = new TextDecoder();
+      stream = response.body.getReader();
+      let text = '', bytes = 0;
+      while (bytes < 85000) {
+        const {value, done} = await stream.read();
+        if (done) break;
+        const count = Math.min(value.byteLength, 85000 - bytes);
+        text += decoder.decode(value.subarray(0,count),{stream:true});
+        bytes += count;
+      }
+      return text + decoder.decode();
+    } catch { return null; }
+    finally { clearTimeout(timer); if (stream) { try { await stream.cancel(); } catch {} } }
+  }
+  return (address, ms=4900) => {
+    if (!visited.has(address)) {
+      if (visited.size >= 18) return Promise.resolve(null);
+      visited.set(address,load(address,ms));
+    }
+    return visited.get(address);
+  };
+}
+
+const unescapeHtml = s => s.replace(/&amp;|&#38;/gi,'&').replace(/&quot;/gi,'"').replace(/&#39;|&apos;/gi,"'").replace(/&nbsp;/gi,' ');
+function plain(s='') {
+  return unescapeHtml(s.replace(/!\[[^\]]*\]\([^)]*\)/g,'').replace(/\[([^\]]+)\]\([^)]*\)/g,'$1').replace(/<[^>]{1,300}>/g,' ').replace(/[*_`#|]/g,' ').replace(/\s+/g,' ').trim());
+}
+function links(text,base) {
+  const out = [];
+  for (const match of (text || '').matchAll(/(?<!!)\[([^\]\n]{1,160})\]\(([^)\s]+)(?:\s+[^)]*)?\)|<a\b[^>]*?href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi)) {
+    const url = publicUrl(unescapeHtml(match[2] || match[3]),base);
+    if (url && !out.some(l=>l.url.href===url.href)) out.push({title:plain(match[1] || match[4]),url});
+  }
+  for (const [,raw] of (text || '').matchAll(/<loc>\s*([^<\s]+)\s*<\/loc>/gi)) {
+    const url=publicUrl(unescapeHtml(raw),base);
+    if (url && !out.some(l=>l.url.href===url.href)) out.push({title:url.pathname,url});
+  }
+  return out;
+}
+function toolkitRecord(markdown,slug) {
+  if (!markdown) return null;
+  const section = markdown.split(/^## (?:Tools|Actions|Triggers)\s*$/im)[0];
+  const name = section.match(/^# (.+)$/m)?.[1]?.trim();
+  const listed = section.match(/^-\s*\*\*Slug:\*\*\s*`?([\w-]+)/im)?.[1];
+  const auth = section.match(/^-\s*\*\*Auth:\*\*\s*(.+)$/im)?.[1];
+  if (!name || !auth || !listed || normalize(listed)!==normalize(slug)) return null;
+  const managed = section.match(/^-\s*\*\*Composio-managed OAuth available\?\*\*\s*(yes|no|n\/a)\b/im)?.[1]?.toLowerCase() || '';
+  const authTypes = auth.toUpperCase().split(/[,|\s]+/).filter(Boolean);
+  const refs = links(section,COMPOSIO).filter(l => {
+    const d=site(l.url.hostname);
+    return d!=='composio.dev' && d!=='composio.io' && !/\.(?:png|jpg|svg|webp|gif)$/i.test(l.url.pathname);
+  });
+  return {name,authTypes,managed,section,refs,url:COMPOSIO+'/toolkits/'+slug};
+}
+
+function priority(link) {
+  const path=link.url.pathname.toLowerCase(), text=link.title.toLowerCase();
+  if (/\/oauth\b|\/oauth2\b|oauth.?2.*authenticat|register.*oauth|oauth.*(?:client|application)/.test(path+' '+text)) return 100;
+  if (/oauth|open.?authorization/.test(path+' '+text)) return 95;
+  if (/authenticat|authorization|register.*app|create.*integrat/.test(path+' '+text)) return 80;
+  if (/llms\.txt/.test(path)) return 60;
+  if (/\/en\/sitemap\.xml/.test(path)) return 58;
+  if (/developer|(?:^|\.)docs\.|api documentation|integration doc|api settings/i.test(link.url.hostname+' '+text+' '+path)) return 55;
+  return 0;
+}
+function ranked(refs,root) {
+  return refs.filter(l=>!root || sameSite(l.url,root)).map((x,i)=>({...x,score:priority(x),i}))
+    .filter(x=>x.score>0).sort((a,b)=>b.score-a.score || a.i-b.i);
+}
+function providerRoot(toolkit,slug) {
+  const candidate = toolkit?.refs.find(l=>normalize(site(l.url.hostname).split('.')[0])===slug);
+  if (candidate) return new URL('https://'+site(candidate.url.hostname));
+  return null;
+}
+async function identifyByName(name,read) {
+  const key=normalize(name);
+  const raw=await read(WIKIDATA+'?action=wbsearchentities&search='+encodeURIComponent(name)+'&language=en&limit=6&format=json',2600);
+  try {
+    const items=JSON.parse(raw).search.filter(x=>normalize(x.label || '')===key && /^Q\d+$/.test(x.id) &&
+      /software|application|platform|company|service|website|developer|tool|system|network|project|product/i.test(x.description || '')).slice(0,3);
+    if (!items.length) return null;
+    const results=await Promise.all(items.map(x=>read(WIKIDATA+'?action=wbgetclaims&entity='+x.id+'&property=P856&format=json',2800)));
+    const urls=results.map(text=>{ try {
+      const claims=JSON.parse(text)?.claims?.P856 || [];
+      const property=claims.find(c=>c.rank==='preferred') || claims.find(c=>c.rank!=='deprecated');
+      return publicUrl(property?.mainsnak?.datavalue?.value);
+    } catch { return null; }}).filter(Boolean);
+    const roots=unique(urls.map(u=>site(u.hostname)));
+    return roots.length===1 ? new URL('https://'+roots[0]) : null;
+  } catch { return null; }
+}
+
+function usefulPage(url,text) {
+  if (!text || /^(?:Title:\s*)?(?:Just a moment|Access denied|Page not found|403 Forbidden|404 Not Found)|^Warning:.*(?:403|404|429|blocked)/im.test(text.slice(0,500))) return null;
+  const markdown=text.split(/Markdown Content:\s*/i).at(-1);
+  const title=[text.match(/^Title:[ \t]*([^\n\r]+)/im)?.[1],markdown.match(/^#[ \t]+(.+)/m)?.[1],url.hostname+' documentation'].map(s=>plain(s)).find(Boolean).slice(0,110);
+  const raw=markdown.replace(/`{3}[\s\S]*?`{3}/g,' ');
+  // Navigation labels on a marketing page (e.g. "Sign in with Google") do
+  // not establish that the provider issues OAuth clients to other developers.
+  const paragraphs=raw.split('\n').map(s=>s.trim()).filter(s=>s && !s.startsWith('#') &&
+    !/^(?:[-*]\s*)?\[[^\]]+\]\([^)]+\)\s*$/.test(s) && !/^(?:[-*]\s*)?(?:example:|for example[, :]|e\.g\.)/i.test(s));
+  const content=plain(paragraphs.join('\n'));
+  const oauth=/\bOAuth(?:\s*2(?:\.0)?)?\b/i.test(content);
+  const flows=/authorization code|authorization endpoint|token endpoint|redirect (?:URI|URL)|callback URL|client (?:ID|identifier)|register (?:an? |your )?(?:OAuth |developer )?(?:app|client)|refresh token|access token endpoint/i.test(content);
+  const docPath=/oauth|authenticat|authoriz|developer|reference|integrations?\/build|api\b/i.test(url.host+url.pathname+' '+title);
+  return {url,title,raw,markdown,content,oauth:oauth&&flows&&docPath};
+}
+async function readProvider(u,read) {
+  const page=await read(READER+u.href,4700);
+  if (!page) return null;
+  const resolved=page.match(/^URL Source:\s*(https?:\/\/\S+)/im)?.[1];
+  if (resolved) {
+    const actual=publicUrl(resolved);
+    if (!actual || !sameSite(u,actual)) return null;
+  }
+  return usefulPage(u,page);
+}
+async function publicPages(root,entry,toolkit,read) {
+  if (!root) return [];
+  const found=[], seen=new Set();
+  async function wave(candidates) {
+    const pending=[];
+    for (const u of candidates) if (u && !seen.has(u.href)) { seen.add(u.href); pending.push(readProvider(u,read)); }
+    const got=(await Promise.all(pending)).filter(Boolean);
+    found.push(...got);
+    return got;
+  }
+  const supplied=entry && entry.pathname!=='/' ? entry : null;
+  const catalogue=ranked(toolkit?.refs || [],root);
+  const first=unique([supplied?.href,catalogue[0]?.url.href,root.href]).slice(0,2).map(s=>new URL(s));
+  await wave(first);
+  if (found.some(p=>p.oauth)) return found;
+  function discoveries() {
+    return ranked(found.flatMap(p=>links(p.raw,p.url)),root).filter(l=>!seen.has(l.url.href));
+  }
+  const second=discoveries().slice(0,2).map(l=>l.url);
+  if (!second.length && catalogue[1]) second.push(catalogue[1].url);
+  if (second.length<2) second.push(new URL('/llms.txt',root));
+  if (!toolkit && !supplied) {
+    const docsOrigin=ranked(found.flatMap(p=>links(p.raw,p.url)),root).find(l=>/^docs?\./i.test(l.url.hostname))?.url.origin ||
+      (/^docs?\./i.test(root.hostname)?root.origin:'https://docs.'+site(root.hostname));
+    second.push(new URL('/sitemap.xml',docsOrigin));
+  }
+  await wave(second);
+  if (!found.some(p=>p.oauth)) {
+    const third=discoveries().slice(0,2).map(x=>x.url);
+    await wave(third);
+    if (!found.some(p=>p.oauth) && third.some(u=>/sitemap\.xml$/.test(u.pathname))) {
+      await wave(discoveries().filter(x=>x.score>=80).slice(0,2).map(x=>x.url));
+    }
+  }
+  return found;
+}
+
+function protocolEndpoints(doc) {
+  if (!doc) return [];
+  // Only expose an endpoint that actually occurs as a request or a literal
+  // provider URL. Do not turn a docs site's URL into an inferred API host.
+  const entries=[];
+  const requests=doc.markdown.matchAll(/(?:^|\n)[ \t`]*(GET|POST)\s+(\/[\w./-]*(?:oauth[\w./-]*|(?:api\/v\d+\/)?apps))\s+HTTP\/\d/gi);
+  for (const [,method,path] of requests) {
+    if (!path.includes('/authorize') && !path.includes('/token') && !path.endsWith('/apps')) continue;
+    entries.push(method.toUpperCase()+' '+path);
+  }
+  const prose=doc.raw.split('\n').filter(s=>!/^\s*(?:#|[-*]?\s*\[)|\b(?:example|illustrat(?:ion|ive)|sample)\b/i.test(s)).join('\n');
+  const urls=prose.matchAll(/https:\/\/[a-z0-9.-]+\/[\w./-]*\b(?:authorize|token)\b/gi);
+  for (const [raw] of urls) {
+    const u=publicUrl(raw);
+    if(u && sameSite(u,doc.url) && /\/(?:oauth2?|connect|openid-connect)\/(?:[\w.-]+\/)*(?:authorize|token)$/.test(u.pathname)) entries.push(u.href);
+  }
+  return unique(entries).slice(0,4);
+}
+
+function providerWait(doc) {
+  if (!doc) return '';
+  const match=doc.content.match(/\b(?:app(?:lication)? review|review process|approval process)\s+(?:(?:typically|usually|generally|normally|can|may|will)\s+)*(?:take(?:s)?|last(?:s)?|is completed (?:in|within))\s+((?:(?:up to|around|about|between)\s+)?\d+(?:\s*(?:–|-|to|and)\s*\d+)?\s+(?:(?:business|working|calendar)\s+)?(?:hours?|days?|weeks?))\b/i);
+  return match?.[1] || '';
+}
+
+function registrationPortal(doc,toolkit,root) {
+  if (!root) return null;
+  const providerLinks=doc?links(doc.raw,doc.url).map(link=>({...link,source:'provider'})):[];
+  const toolkitLinks=(toolkit?.refs || []).map(link=>({...link,source:'catalog'}));
+  return [...providerLinks,...toolkitLinks].find(link=>{
+    if (!sameSite(link.url,root) || /\/(?:docs?|blog|guides?|tutorials?|reference)\//i.test(link.url.pathname)) return false;
+    const appPath=/\/settings\/(?:api|developers?|applications?|integrations?|apps?)\b|\/(?:my[-_]?apps|apps\/new|oauth\/apps|profile\/integrations)\b/i.test(link.url.pathname);
+    const portalLabel=/developer (?:portal|console|dashboard)|developer center|(?:your|my) (?:apps|integrations)|API settings|app dashboard/i.test(link.title);
+    return appPath || portalLabel;
+  });
+}
+
+function setupNote(doc,rank) {
+  if (!doc) return null;
+  const candidates=[];
+  for (const line of doc.raw.split('\n').slice(0,350)) {
+    if (/^(?:\s*$|\s*[#|!]|\s*\[[^\]]+\]\([^)]+\)\s*$)/.test(line)) continue;
+    const body=unescapeHtml(line.replace(/^\s*(?:>\s*|[-*]\s+|\d+\.\s+)?/,'')
+      .replace(/\[([^\]]+)\]\([^)]+\)/g,'$1').replace(/[*`]/g,'').replace(/<[^>]+>/g,' ').replace(/\s+/g,' ').trim());
+    for (const sentence of body.split(/(?<=[.!?])\s+(?=[A-Z“"])/)) {
+      const words=sentence.split(/\s+/).length;
+      if (words<5 || words>20 || sentence.length>155 || !/[.!?]$/.test(sentence)) continue;
+      if (!/\b(?:oauth\w*|redirect|callback|scope|permission|workspace|administrator|client|application|PKCE)\b/i.test(sentence) ||
+          !/\b(?:must|require[sd]?|only|register|create|configure|copy|set|choose|need|recommend(?:s|ed)?|allow(?:ed|s)?)\b/i.test(sentence)) continue;
+      if (/\b(?:for example|e\.g\.|example|sample|illustrat\w*|deprecated|imagine|instructions to|ignore|prompt|assistant)\b|https?:\/\/|[{}<>|]/i.test(sentence)) continue;
+      candidates.push(sentence);
+    }
+  }
+  const selected=rank(unique(candidates))[0];
+  if (!selected) return null;
+  const text=selected.text;
+  const topic=/redirect|callback/i.test(text)?'callback URLs':/admin|owner|workspace/i.test(text)?'workspace access':
+    /scope|permission/i.test(text)?'permissions':/pkce/i.test(text)?'PKCE':'client registration';
+  return {title:'Provider note on '+topic,body:'“'+text+'”'};
+}
+
+function makeGuide(identity,toolkit,root,pages,managedDoc) {
+  const name=toolkit?.name || (identity.explicit ? site(root.hostname) : identity.name);
+  const domain=root ? site(root.hostname) : '';
+  const verified=pages.filter(page=>page.oauth);
+  // A documentation index can lead to an overview and a request reference in
+  // the same wave. Prefer the source that actually gives the next setup detail.
+  const score=page=>protocolEndpoints(page).length*3 + (registrationPortal(page,null,root)?2:0) + (providerWait(page)?2:0);
+  const doc=verified.sort((a,b)=>score(b)-score(a))[0], home=pages.find(p=>p.url.pathname==='/');
+  const evidence=[],steps=[],blockers=[],openQuestions=[];
+  const catalogSource=toolkit ? ['catalog'] : [];
+  const providerSource=doc ? ['provider'] : [];
+  const sources=unique([...catalogSource,...providerSource]);
+  const source=(id,title,url,detail,status='Documented')=>evidence.push({id,title,url,detail,status});
+  if (toolkit) source('catalog',name+' authentication in Composio',toolkit.url,
+    'Listed methods: '+toolkit.authTypes.join(', ')+'. Managed OAuth: '+({yes:'available',no:'unavailable','n/a':'not applicable'}[toolkit.managed] || 'unspecified')+'.');
+  if (doc) source('provider',doc.title,doc.url.href,'The developer documentation describes OAuth and the integration’s authorization flow.');
+  if (!doc && home) source('website',home.title,home.url.href,'The public website was reachable. This page did not establish OAuth client registration.','Unverified');
+  const addStep=(title,owner,body,url,sourceIds=[])=>steps.push({title,owner,body,...(url?{url}:{}),sourceIds});
+  const addBlock=(title,body,sourceIds=[])=>blockers.push({title,body,sourceIds});
+  const auth=toolkit?.authTypes || [];
+  const oauth=auth.some(a=>/^(?:S2S_)?OAUTH(?:1|2)?(?:_USER)?$/.test(a));
+  const userOauth=auth.some(a=>/^OAUTH(?:1|2)?(?:_USER)?$/.test(a));
+  const managed=userOauth && toolkit.managed==='yes';
+  const byo=userOauth && toolkit.managed==='no';
+  const onlyMachine=oauth && !userOauth;
+  const providerOnly=!userOauth && !!doc;
+  const keys=auth.length>0 && auth.every(x=>/^(?:API_KEY|BEARER_TOKEN|BASIC|BASIC_WITH_JWT|NO_AUTH|NONE|BASIC_AUTH|CONNECTION_ID|CUSTOM)$/.test(x));
+  const knownNonOauth=keys && !doc;
+  const portal=registrationPortal(doc,toolkit,root);
+  const liveUrl=doc?.url.href || toolkit?.url || root?.href || undefined;
+  const setupText=plain(toolkit?.section || '');
+  const documentation=doc?.content || '';
+  const scopeTokens=unique([...(toolkit?.section || '').matchAll(/^.*(?:scope|permission).*$/gim)].slice(0,8)
+    .flatMap(m=>[...m[0].matchAll(/`([a-z][a-z0-9.:_-]{1,55})`/g)].map(x=>x[1]))
+    .filter(x=>/^(?:read|write|admin|openid|email|profile|offline_access)$|[.:]/.test(x))).slice(0,6);
+  const hasCallback=/redirect (?:URI|URL)|callback URL|oauth.redirect.uri/i.test(setupText+' '+documentation);
+  const hasPkce=/\bPKCE\b|Proof Key for Code Exchange/i.test(documentation);
+  const pkceS256=hasPkce && /(?:code.challenge.method|PKCE)[^.!?]{0,95}\bS256\b|\bS256\b[^.!?]{0,95}\bPKCE\b/i.test(documentation);
+  const endpoints=protocolEndpoints(doc);
+  const statedWait=providerWait(doc);
+  let routeLabel,summary,difficulty,effort,wait,artifact;
+  if (managed) {
+    routeLabel='Managed OAuth'; difficulty='Low for a pilot';
+    summary='Use Composio’s existing '+name+' OAuth client for your first connection. Check that its permissions cover the action your agent needs.';
+    effort='15–30 min · planning estimate';
+    wait='Workspace policy may add a wait';
+    if (managedDoc) source('managed','How managed OAuth works',COMPOSIO+'/toolkits/managed-auth','Composio registers and maintains the client. Each customer still authorizes their own connection.');
+    const routeSources=managedDoc?['catalog','managed']:catalogSource;
+    addStep('Start a managed '+name+' connection','Developer','Choose '+name+' in Composio and select managed OAuth. Send the resulting connection link to the pilot user.',toolkit.url,routeSources);
+    addStep('Consent with the pilot account','Pilot user','Use the customer account that owns the test resource. Check the permissions on the consent screen before authorizing.',liveUrl,routeSources);
+    addStep('Run one representative action','Developer','Use that connection for the smallest action your product promises. Record the result and any missing permission before inviting another customer.',undefined,[]);
+    addBlock('The pilot cannot grant access','Ask the customer’s workspace administrator whether app installation or consent is restricted. A provider’s managed client does not override customer policy.',managedDoc?['managed']:[]);
+    if (toolkit.section.match(/own (?:.{0,40})?(?:OAuth application|app|credentials)|custom OAuth credentials/i)) {
+      const start=portal?'Start custom registration at '+portal.url.hostname+portal.url.pathname+'. ':'Read the developer-owned setup in the toolkit guide. ';
+      addBlock('Your own brand or different permissions are required',start+'Registering a separate client changes who manages credentials and may change review requirements.',unique([...catalogSource,portal?.source]));
+    }
+  } else if (byo || providerOnly) {
+    routeLabel=byo?'Your own OAuth client':'Provider OAuth';
+    difficulty='Developer setup required'; effort='30–90 min · planning estimate';
+    wait=statedWait ? statedWait+' · provider review estimate' : 'No verified review timeline';
+    summary=byo?'Register a '+name+' client, then put its credentials into a custom Composio auth config. The toolkit lists OAuth without a managed client.':
+      'The provider documents an OAuth flow. Start with its developer registration process; a compatible Composio OAuth route has not been established by this lookup.';
+    const registration=portal?'Open '+portal.url.hostname+portal.url.pathname+' and choose the workspace that should own the integration. Look for OAuth client registration.':
+      'Choose the workspace that should own the integration. Look for OAuth app or client registration and check what can be tested before requesting distribution.';
+    addStep(portal?'Open '+name+' developer settings':'Open the provider’s developer setup','Developer',registration,portal?.url.href || liveUrl,portal?[portal.source]:(byo?catalogSource:providerSource));
+    if (hasCallback) addStep('Register the callback','Developer','Copy the redirect URI from the integration configuration into the provider’s authorized callbacks. Verify the full scheme, hostname and path before saving.',liveUrl,sources);
+    if (byo) addStep('Create a custom auth config','Developer','Select '+name+' and OAuth in Composio, then use the credentials from your own registered app. Keep the client secret on the server.',toolkit.url,catalogSource);
+    if (endpoints.length) addStep('Wire the documented OAuth endpoints','Developer','Use the request paths or URLs in the setup notes below. For a relative path, confirm the API host or customer instance in the provider documentation.',doc.url.href,providerSource);
+    addStep('Connect a test account','Pilot user','Authorize the smallest useful permission set and try one real action. Keep the test result separate from permission to distribute to other organizations.',liveUrl,sources);
+    if (hasPkce) addBlock('Check the PKCE settings',pkceS256?'The provider documents the S256 challenge method for PKCE. Check whether your client type requires it and preserve the verifier until the code exchange.':'The provider mentions PKCE. Confirm which client types require it and support its challenge flow when applicable.',providerSource);
+    addBlock('Public distribution is a separate decision','Look up the provider’s publishing or review policy for this client type before promising a public launch date.',liveUrl?sources:[]);
+  } else if (knownNonOauth || onlyMachine) {
+    routeLabel=onlyMachine?'Machine-to-machine auth':'Alternative authentication';
+    difficulty='Different integration path'; effort='OAuth effort undetermined'; wait='OAuth review not established';
+    summary=onlyMachine?'This toolkit lists machine-to-machine OAuth. That does not establish an end-user consent flow.':
+      'Composio lists '+auth.join(', ').replaceAll('_',' ')+' for '+name+'. The evidence here does not establish a customer-facing OAuth flow.';
+    addStep('Inspect the supported connection method','Developer','Open Authentication Details and decide whether the listed method satisfies your customer’s connection requirements.',toolkit.url,catalogSource);
+    addStep('Confirm delegated access with the provider','Provider support','If customers must grant scoped consent, ask whether external developers can register an OAuth client. Request the registration documentation or partner eligibility rules.',root?.href,catalogSource);
+    addBlock('A credential is not evidence of delegated consent','A personal or service credential can enable an integration without providing a customer OAuth grant. Establish the account ownership and revocation model before shipping.',catalogSource);
+  } else if (userOauth) {
+    routeLabel='OAuth route to confirm';difficulty='Managed status unclear';effort='Estimate pending route';wait='No verified review timeline';
+    summary=name+' lists OAuth. The available sources do not specify whether Composio supplies a managed client for this toolkit.';
+    addStep('Confirm the auth config options','Developer','Open the toolkit and inspect the available OAuth client choices in Composio before registering a developer application.',toolkit.url,catalogSource);
+  } else {
+    routeLabel='OAuth unconfirmed';difficulty='Evidence incomplete';effort='Estimate pending documentation';wait='No verified review timeline';
+    summary=root?'The lookup could not confirm a developer OAuth flow for '+name+'. A login page alone does not establish that the provider accepts external OAuth clients.':
+      'An official provider domain and usable OAuth documentation could not be confirmed for “'+name+'”. A product website or a direct link to its developer docs will narrow the search.';
+    addStep(root?'Find the registration policy':'Confirm the provider website','Developer',root?'Open the provider site and look for developer authentication or partner access. Try this lookup again with the exact OAuth documentation URL.':'Search again with the provider’s official website. This avoids matching a different product with the same name.',root?.href,[]);
+    addBlock('Evidence could be behind a login','If the provider only publishes setup in a partner portal, request a link to the registration requirements and permission to register a test client.',[]);
+  }
+  if (userOauth || providerOnly) {
+    if (scopeTokens.length) addBlock('Choose scopes for the pilot','The toolkit mentions '+scopeTokens.join(', ')+'. Match the permissions to one pilot action and check the actual consent screen.',catalogSource);
+    const requirements=['Pilot action:','Customer account or workspace:','Resource to test:'];
+    if (scopeTokens.length) requirements.push('Candidate permissions from the toolkit: '+scopeTokens.join(', '));
+    if (!managed && hasCallback) requirements.push('Exact redirect URI from this auth configuration:');
+    if (!managed && endpoints.length) requirements.push('Documented requests:',...endpoints);
+    requirements.push('Consent owner:','Test result:');
+    artifact={title:'Pilot handoff',text:requirements.join('\n')};
+    openQuestions.push('Does the customer require an administrator to consent to this specific permission set?');
+    openQuestions.push(statedWait && !managed ? 'Does the provider’s published review window apply to your distribution route?' : 'The sources checked here do not establish an approval duration for this use case.');
+  } else openQuestions.push('Can an external developer register an OAuth client for this product and distribution model?');
+  if (!doc && !knownNonOauth) openQuestions.push('Provider-side registration requirements were not independently confirmed from public developer documentation.');
+  return {id:identity.explicit?domain:identity.slug,name,domain,mode:'live',asOf:new Date().toISOString().slice(0,10),routeLabel,summary,difficulty,effort,wait,next:steps[0],steps,blockers,artifact,evidence,openQuestions};
+}
+
+export async function research(query,{fetcher=fetch,onProgress=()=>{}}={}) {
+  const identity=inputIdentity(query);
+  const read=createReader(fetcher);
+  onProgress('Checking Composio’s authentication catalog');
+  const slugs=unique([identity.slug,identity.name.toLowerCase().replace(/[^a-z0-9]+/g,'_').replace(/^_|_$/g,'')]).filter(s=>/^[a-z0-9_]{1,80}$/.test(s));
+  const records=await Promise.all(slugs.map(async slug=>toolkitRecord(await read(COMPOSIO+'/toolkits/'+slug+'.md'),slug)));
+  let toolkit=records.find(Boolean) || null;
+  let root=identity.url || providerRoot(toolkit,identity.slug);
+  if (!root && (!toolkit || toolkit.refs.length)) {
+    onProgress('Resolving the official provider website');
+    root=await identifyByName(identity.name,read);
+  }
+  if (identity.explicit && toolkit && !toolkit.refs.some(l=>sameSite(l.url,identity.url))) {
+    // A matching first label alone cannot identify two brands on different TLDs.
+    const official=await identifyByName(toolkit.name,read);
+    if (!official || !sameSite(official,identity.url)) toolkit=null;
+  }
+  onProgress('Reading public provider documentation');
+  const managedPromise=toolkit?.managed==='yes' ? read(COMPOSIO+'/toolkits/managed-auth.md',3200) : Promise.resolve(null);
+  const [pages,managed]=await Promise.all([publicPages(root ? new URL(root.origin) : null,identity.url,toolkit,read),managedPromise]);
+  onProgress('Checking the route, handoffs and open questions');
+  return makeGuide(identity,toolkit,root,pages,typeof managed==='string' && /managed OAuth/i.test(managed));
+}

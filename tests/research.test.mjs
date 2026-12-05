@@ -1,0 +1,95 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { research } from '../core/research.mjs';
+
+const catalog='https://docs.composio.dev/toolkits/';
+const reader='https://r.jina.ai/';
+function record({auth='OAUTH2',managed='Yes',refs='',name='Acme'}={}) {
+  return '# '+name+'\n- **Auth:** '+auth+'\n- **Composio-managed OAuth available?** '+managed+'\n- **Slug:** `'+name.toUpperCase()+'`\n\n'+refs+'\n## Tools\n';
+}
+function fixture(pages) {
+  const seen=[];
+  return {seen,fetcher:async (url,options)=>{
+    seen.push(url);
+    assert.equal(options.redirect,'manual');
+    return Object.hasOwn(pages,url) ? new Response(pages[url]) : new Response('Missing',{status:404});
+  }};
+}
+function page(url,title,body){return 'Title: '+title+'\n\nURL Source: '+url+'\n\nMarkdown Content:\n'+body;}
+
+test('managed catalog route survives optional custom instructions and an API key',async()=>{
+  const f=fixture({[catalog+'acme.md']:record({auth:'OAUTH2, API_KEY',refs:'### Create your own OAuth client\nUse a custom OAuth app when you need your own brand.'}),[catalog+'managed-auth.md']:'# Managed OAuth'});
+  const progress=[];
+  const g=await research('Acme',{fetcher:f.fetcher,onProgress:x=>progress.push(x)});
+  assert.equal(g.routeLabel,'Managed OAuth');
+  assert.equal(g.next.owner,'Developer');
+  assert.ok(g.evidence.some(s=>s.id==='catalog'));
+  assert.ok(progress.length>=3);
+});
+test('mixed API key and OAuth with no managed client requires BYO',async()=>{
+  const f=fixture({[catalog+'acme.md']:record({auth:'API_KEY, OAUTH2',managed:'No',refs:'1. Set the callback URL in the OAuth client.'})});
+  const g=await research('Acme',{fetcher:f.fetcher});
+  assert.equal(g.routeLabel,'Your own OAuth client');
+  assert.ok(g.steps.some(s=>s.title==='Register the callback'));
+});
+test('key-only record limits its claim to toolkit coverage',async()=>{
+  const f=fixture({[catalog+'acme.md']:record({auth:'API_KEY',managed:'N/A'})});
+  const g=await research('Acme',{fetcher:f.fetcher});
+  assert.equal(g.routeLabel,'Alternative authentication');
+  assert.match(g.summary,/does not establish/);
+  assert.ok(g.openQuestions.length);
+});
+test('same brand label on an unrelated domain cannot inherit its managed client',async()=>{
+  const f=fixture({[catalog+'acme.md']:record({refs:'Go to [Acme apps](https://acme.com/settings/apps).'}),[reader+'https://acme.dev/']:page('https://acme.dev/','Another Acme','Sign in to track your time.')});
+  const g=await research('acme.dev',{fetcher:f.fetcher});
+  assert.equal(g.routeLabel,'OAuth unconfirmed');
+  assert.ok(!g.evidence.some(s=>s.id==='catalog'));
+});
+test('a third-party social-login OAuth link does not make the app a provider',async()=>{
+  const f=fixture({[reader+'https://violettools.org/']:page('https://violettools.org/','Violet','[OAuth sign in](https://accounts.google.com/oauth/authorize)')});
+  const g=await research('violettools.org',{fetcher:f.fetcher});
+  assert.equal(g.routeLabel,'OAuth unconfirmed');
+  assert.ok(!f.seen.some(x=>x.includes('accounts.google.com')));
+});
+test('outside the catalog, a provider documentation index leads to live OAuth steps',async()=>{
+  const root='https://violettools.org/',docs=root+'developers/oauth';
+  const f=fixture({[reader+root]:page(root,'Violet','Welcome to Violet.'),[reader+root+'llms.txt']:page(root+'llms.txt','Docs index','[OAuth clients]('+docs+')'),[reader+docs]:page(docs,'Register a Violet OAuth client','Register an OAuth client in [developer console]('+root+'settings/apps). Set a redirect URI. Use the authorization code flow and PKCE with S256. App review typically takes 2–5 business days.\n\nPOST /oauth/token HTTP/1.1\n\nSee https://violettools.org/entities/Token for the response type.')});
+  const g=await research(root,{fetcher:f.fetcher});
+  assert.equal(g.routeLabel,'Provider OAuth');
+  assert.ok(g.evidence.some(s=>s.url===docs && s.status==='Documented'));
+  assert.ok(g.blockers.some(s=>s.body.includes('S256')));
+  assert.equal(g.next.url,root+'settings/apps');
+  assert.match(g.artifact.text,/POST \/oauth\/token/);
+  assert.doesNotMatch(g.artifact.text,/entities\/Token/);
+  assert.match(g.wait,/2–5 business days/);
+});
+test('an empty reader title falls back to the source heading',async()=>{
+  const u='https://violettools.org/developers/oauth.md';
+  const f=fixture({[reader+u]:page(u,' ','# Violet OAuth registration\n\nRegister an OAuth client with a redirect URI.')});
+  const g=await research(u,{fetcher:f.fetcher});
+  assert.equal(g.evidence[0].title,'Violet OAuth registration');
+});
+test('navigation and isolated code samples do not establish OAuth support',async()=>{
+  const url='https://violettools.org/developers';
+  const f=fixture({[reader+url]:page(url,'Developer reference','# OAuth\n[Authorization code](https://accounts.google.com/authorize)\nFor example, a third-party OAuth client might use a redirect URI.\n```\nPOST /oauth/token HTTP/1.1\n```')});
+  const g=await research(url,{fetcher:f.fetcher});
+  assert.equal(g.routeLabel,'OAuth unconfirmed');
+  assert.equal(g.artifact,undefined);
+});
+test('a cross-origin public-reader redirect is discarded',async()=>{
+  const input='https://violettools.org/developers/oauth';
+  const f=fixture({[reader+input]:page('https://other-vendor.com/oauth','OAuth registration','Register an OAuth client with a redirect URI.')});
+  const g=await research(input,{fetcher:f.fetcher});
+  assert.equal(g.routeLabel,'OAuth unconfirmed');
+});
+test('internal hosts, credentials, custom ports and non-HTTPS schemes never get fetched',async()=>{
+  const f=fixture({});
+  for(const value of ['http://127.0.0.1','https://[::1]','localhost','https://server.internal/a','https://a.nip.io/','javascript:alert(1)','https://login:pw@acme.com','https://acme.com:8443','file:///etc/hosts'])
+    await assert.rejects(research(value,{fetcher:f.fetcher}),/public HTTPS/);
+  assert.deepEqual(f.seen,[]);
+});
+test('no network results produce a usable uncertainty guide',async()=>{
+  const g=await research('Unknown product',{fetcher:async()=>{throw new TypeError('offline');}});
+  assert.equal(g.routeLabel,'OAuth unconfirmed');
+  assert.ok(g.next.body.includes('official website'));assert.equal(g.evidence.length,0);assert.equal(g.domain,'');
+});
