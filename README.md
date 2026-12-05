@@ -2,7 +2,9 @@
 
 [Open the OAuth field guide](https://switchboard-oauth-fieldguide.ayush-agarwal542904.chatgpt.site)
 
-Switchboard helps an agent builder get a first customer connected. Enter an app name or official website, or start with Slack, Google Drive and Shopify. Each reviewed example has two scenarios whose permission or distribution requirements change the recommended path. For live guides where both options are documented, choose a managed client or research registration of your own OAuth client.
+Switchboard helps an agent builder plan a first customer connection. Enter an app name or its official website to see who owns the next step, how much work to budget and what could delay the pilot. When public sources leave OAuth eligibility or review time unresolved, the guide identifies what to check before promising a date.
+
+To try it, search for `GitHub` by name. Read **Next action**, follow a numbered source, then choose **Register my own client** where offered to see how the registration work changes. For a reviewed example, open Slack and switch from posting a weekly update to listening for new messages. The managed app and the pilot test both change. [Reviewer walkthrough](docs/user-guide.md)
 
 ## Run locally
 
@@ -20,9 +22,9 @@ Open http://127.0.0.1:4173. Run `npm test` for the regression suite and `npm run
 - Start with the next action and its owner. Keep hands-on estimates separate from provider approval waits.
 - Check the managed Composio route before asking a developer to register an OAuth client.
 - Show scope and distribution choices where they change what the developer can ship. A registered provider app can serve many users, each with an independent connection and consent.
-- Offer an editable local pilot or registration worksheet. Copy its contents for a handoff; local edits are not included in the shared guide snapshot.
+- Offer an editable pilot or registration worksheet. Copy the draft to send your edits. The guide link preserves the sourced version.
 - Keep dated evidence beside instructions. Setup observations, documented requirements and unresolved questions have separate labels.
-- Share a compressed guide snapshot in the URL fragment. A fresh browser can open the same research without another provider fetch or model call. The link contains public guide content and has a validated size limit.
+- Share the selected use case in the current reviewed library, or share a dated snapshot of a live result. A snapshot encodes the public findings in the URL fragment, compresses them where supported and opens without another research request.
 
 ## How live research works
 
@@ -38,7 +40,7 @@ The regression suite covers provider identity, mixed authentication methods, pri
 
 Public documents can be unavailable, stale or gated. The research path depends on Composio, Wikidata, the public Jina reader and a backup Markdown reader. Broad name discovery may require an official domain to disambiguate. Automatic discovery does not establish a completed OAuth connection or provider approval. Estimated setup effort is a planning estimate. A real project, customer account and consent are needed to finish the authenticated checks recorded in the field notes.
 
-The live service caches documented results in memory for four hours and joins concurrent lookups. Cache and concurrency bounds apply per Worker instance. Shared fragments are editable snapshots and should be assessed with their linked sources and date. This take-home demonstrates a focused slice and is not a production credential manager.
+The live service caches documented results in memory for four hours and joins concurrent lookups per Worker instance. Anyone with a live snapshot link can forward it or edit the encoded findings. Check its sources and date before acting. Credentials, consent and provider submissions stay in the developer’s own tools.
 
 ## Documentation
 

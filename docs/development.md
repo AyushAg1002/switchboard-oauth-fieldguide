@@ -1,6 +1,6 @@
 # Development and operations
 
-Switchboard is a Node-built React application packaged as a Cloudflare-compatible Worker. The local server invokes that same Worker interface. Source files, the package lock and the generated Worker are separate: commit source and lockfiles, and rebuild `dist` for deployment.
+Switchboard is a Node-built React application packaged as a Cloudflare-compatible Worker. The local server invokes the same Worker interface. Commit source and the package lock, then rebuild `dist` for deployment. [Build script](../scripts/build.mjs) · [Worker entry point](../worker/index.mjs)
 
 ## Local setup
 
@@ -12,13 +12,13 @@ npm test
 npm start
 ```
 
-Open `http://127.0.0.1:4173`. The server rebuilds on startup. Stop it with Ctrl-C. `HOST` and `PORT` select the listening address and port; the defaults are `127.0.0.1` and `4173`. Changing `HOST` can expose the local server to other machines.
+Open `http://127.0.0.1:4173`. Both `npm start` and `npm run dev` build once and start the server. Restart after editing the source. Stop the server with Ctrl-C. `HOST` and `PORT` select the listening address and port, with defaults of `127.0.0.1` and `4173`. [Package scripts](../package.json) · [Local server](../scripts/serve.mjs)
 
 `npm run build` emits `dist/server/index.js`, `dist/.openai/hosting.json` and `dist/package.json`. The build bundles application assets, fonts and the Worker. `npm test` runs the Node test files in `tests/`.
 
 ## Research endpoint
 
-The endpoint accepts an app name or an official website. For example, with the local server running:
+The endpoint accepts an app name or an official website. Run this request against the local server.
 
 ```sh
 curl --no-buffer http://127.0.0.1:4173/api/research \
@@ -26,11 +26,13 @@ curl --no-buffer http://127.0.0.1:4173/api/research \
   --data '{"query":"Linear"}'
 ```
 
-The response is newline-delimited JSON. Events have a `type` of `progress`, `result`, or `error`. A `result` contains a `guide` object. A `200` response can still contain an error event after streaming starts; consumers should read the complete stream. A guide can be a partial result when provider evidence is unavailable. Input is capped at 2,048 bytes and a query at 240 characters; the research layer applies narrower validation to names and URLs.
+The response is newline-delimited JSON. Events have a `type` of `progress`, `result`, or `error`. A `result` contains a `guide` object. Read through the terminal event because an HTTP 200 stream can end in an error. A guide can contain a partial result when provider evidence is unavailable. The service caps the request body at 2,048 bytes and the trimmed query at 240 UTF-16 code units. The research layer limits names to 75 code units and applies separate URL validation.
 
-An optional `clientMode` field accepts `managed` or `own`. The default is `managed`. Where evidence supports both choices, `own` requests a developer-owned client route and registration worksheet. The requested route does not establish that a provider offers it; the guide may instead explain what remains unconfirmed. Cache entries and joined jobs are separated by client mode.
+An optional `clientMode` field accepts `managed` or `own`. Omitting it or sending `null` prefers managed OAuth when available. If the toolkit lists user OAuth and marks a managed client unavailable, the default also returns the developer-owned route. For an app with both routes documented, request `{"query":"Linear","clientMode":"own"}` to see registration and its worksheet. If support is unclear, read the guide's next action and open questions. An unsupported mode value returns HTTP 400. [Request handling](../core/research-service.mjs) · [Route decisions](research-architecture.md)
 
-The running service coalesces requests for the same lookup, permits four distinct research jobs per instance, limits each job to 32 listeners and caches documented results for four hours. Cache entries and job limits are per process or Worker instance, not globally coordinated. A caller disconnecting does not cancel the shared job.
+The running service coalesces requests by normalized query and client mode. It permits four distinct research jobs per handler instance, limits each job to 32 listeners and retains up to 64 results with documented or tested evidence for four hours. A caller disconnecting drops its subscription. Other listeners can still receive the shared result.
+
+To reproduce the take-home flow, open a reviewed scenario for Slack, Google Drive or Shopify, then submit an unfamiliar provider's public developer URL through the main search. Inspect the source behind the next action and compare hands-on effort with the external wait. Choose **Share guide**, select **Copy link** and open the link in a fresh browser. The link preserves the sourced research. **Copy worksheet** or **Copy handoff** carries any edits made by the tester. The walkthrough identifies what each reviewed pilot should demonstrate. [Reviewer walkthrough](user-guide.md) · [Recorded setup attempts](field-notes.md)
 
 ## Optional Azure review in the local server
 
@@ -38,12 +40,14 @@ The public demo works without an inference key. The local server can optionally 
 
 | Variable | Purpose |
 | --- | --- |
-| `FIELDGUIDE_AZURE_ENDPOINT` | Azure inference endpoint accepted by `core/synthesis.mjs`. |
+| `FIELDGUIDE_AZURE_ENDPOINT` | HTTPS origin for one resource under `services.ai.azure.com`, `openai.azure.com` or `cognitiveservices.azure.com`. The helper accepts the root, `/openai/v1` or `/openai/v1/chat/completions` and sends the request to the last path. |
 | `FIELDGUIDE_AZURE_KEY` | Server-side Azure credential. |
-| `FIELDGUIDE_AZURE_MODEL` | Optional deployment name; defaults to `gpt-6.2-sol`. |
+| `FIELDGUIDE_AZURE_MODEL` | Optional deployment name, default `gpt-6.2-sol`. |
 | `FIELDGUIDE_CALL_LIMIT` | Calls reserved per local server process, default 8, capped at 40. Set to `0` to disable. |
 
-Set secrets through the operating environment or a secret manager; do not commit them or put them in browser code. Restarting the local process resets its counter, so this is not a billing cap. Cached guides can avoid another review call. The review selects existing sourced records and falls back to the original guide on an invalid response or an unavailable service. The local server logs the model, outcome and reported total tokens when provided; this does not provide a currency total.
+Keep the credential in the server environment or a secret manager. The Azure request includes clipped guide text and evidence descriptions and requests up to 640 completion tokens, with a default timeout of 12 seconds. The process reserves a call before candidate validation, so a reservation can be used even when inference is skipped. A cache hit skips the reservation. Restarting resets the counter. Check the Azure account for actual charges. [Ordering request and validation](../core/synthesis.mjs) · [Reservation logic](../core/research-service.mjs)
+
+When the optional pass runs, the local server logs `applied` for an accepted reordering, `unchanged` for a valid response that preserves the order, or `fallback` when the original guide is returned after a validation, eligibility or service problem. It logs total tokens when Azure supplies valid usage. A skipped reservation produces no Azure review log. [Local logging](../scripts/serve.mjs)
 
 The Worker invokes Azure review only when its environment includes the key, endpoint and a `reserveModelCall` function. Supplying environment variables alone to a generic Worker deployment does not implement a shared budget or enable that function. Consult the host's own controls before enabling a publicly accessible paid inference path.
 
