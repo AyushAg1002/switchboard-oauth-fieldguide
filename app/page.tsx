@@ -133,6 +133,7 @@ export default function Home() {
   const [option, setOption] = useState("");
   const [query, setQuery] = useState("");
   const [lookup, setLookup] = useState<Display>("idle");
+  const [missingScenario, setMissingScenario] = useState<Example | null>(null);
   const [messages, setMessages] = useState<string[]>([]);
   const [problem, setProblem] = useState("");
   const [modal, setModal] = useState<"method" | "share" | null>(null);
@@ -152,6 +153,7 @@ export default function Home() {
   }, []);
   const clearStatus = useCallback(() => {
     setLookup("idle");
+    setMissingScenario(null);
     setProblem("");
     setMessages([]);
     setShareUrl("");
@@ -174,13 +176,23 @@ export default function Home() {
       if (route && "id" in route) {
         const example = library.find((x) => x.id === route.id);
         if (example) {
-          const defaultOpt = example.options.some((x) => x.id === route.option)
-            ? route.option
-            : example.defaultOption;
-          const g = getExample(example.id, defaultOpt);
+          if (!example.options.some((x) => x.id === route.option)) {
+            setGuide(null);
+            setOption("");
+            setQuery("");
+            setMissingScenario(example);
+            setLookup("error");
+            setProblem(
+              "This " +
+                example.name +
+                " link refers to an unavailable use case. Choose the one you need.",
+            );
+            return;
+          }
+          const g = getExample(example.id, route.option);
           if (isGuide(g)) {
             setGuide(g);
-            setOption(defaultOpt);
+            setOption(route.option);
             moveToTop();
             return;
           }
@@ -283,6 +295,7 @@ export default function Home() {
   };
   const run = async (event?: FormEvent, documentationUrl?: string) => {
     event?.preventDefault();
+    setMissingScenario(null);
     const value = (documentationUrl || query).trim();
     if (!value) {
       input.current?.focus();
@@ -503,6 +516,7 @@ export default function Home() {
                         setQuery(e.target.value);
                         if (lookup === "error") {
                           setLookup("idle");
+                          setMissingScenario(null);
                           setProblem("");
                           setMessages([]);
                         }
@@ -563,7 +577,26 @@ export default function Home() {
                       {lookup === "error" && (
                         <>
                           <p role="alert">{problem}</p>
-                          {!!query.trim() && (
+                          {missingScenario && (
+                            <div
+                              className="scenario-options recovery-options"
+                              role="group"
+                              aria-label={missingScenario.name + " use cases"}
+                            >
+                              {missingScenario.options.map((item) => (
+                                <button
+                                  key={item.id}
+                                  type="button"
+                                  onClick={() =>
+                                    choose(missingScenario.id, item.id)
+                                  }
+                                >
+                                  {item.label}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                          {!missingScenario && !!query.trim() && (
                             <button
                               className="retry"
                               type="button"
@@ -742,8 +775,14 @@ export default function Home() {
               {copied ? "Copied" : "Copy link"}
             </button>
           </div>
-          <p className="share-note" role="status">
-            {shareNote}
+          <p
+            className={shareNote ? "share-note" : "visually-hidden"}
+            role="status"
+          >
+            {shareNote ||
+              (shareUrl
+                ? "Guide link ready to copy."
+                : "Preparing the guide link.")}
           </p>
         </Modal>
       )}

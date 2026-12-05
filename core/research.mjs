@@ -1,9 +1,10 @@
 import {rankEvidence} from './evidence-ranker.mjs';
 
 // Source discovery uses fixed egress destinations. Arbitrary provider sites are
-// read through Jina Reader; this server never opens a socket to a submitted host.
+// read through public document readers; this server never opens a socket to a submitted host.
 const COMPOSIO = 'https://docs.composio.dev';
 const READER = 'https://r.jina.ai/';
+const BACKUP_READER = 'https://markdown.new/';
 const WIKIDATA = 'https://www.wikidata.org/w/api.php';
 const normalize = value => value.toLowerCase().replace(/[^a-z0-9]/g, '');
 const invalid = () => new Error('Enter an app name or a public HTTPS website, such as linear.app.');
@@ -80,7 +81,7 @@ function createReader(fetcher) {
   }
   return (address, ms=4900) => {
     if (!visited.has(address)) {
-      if (visited.size >= 18) return Promise.resolve(null);
+      if (visited.size >= 26) return Promise.resolve(null);
       visited.set(address,load(address,ms));
     }
     return visited.get(address);
@@ -95,7 +96,12 @@ function links(text,base) {
   const out = [];
   for (const match of (text || '').matchAll(/(?<!!)\[([^\]\n]{1,160})\]\(([^)\s]+)(?:\s+[^)]*)?\)|<a\b[^>]*?href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi)) {
     const url = publicUrl(unescapeHtml(match[2] || match[3]),base);
-    if (url && !out.some(l=>l.url.href===url.href)) out.push({title:plain(match[1] || match[4]),url});
+    if (url && !out.some(l=>l.url.href===url.href)) {
+      const left=text.slice(Math.max(0,match.index-145),match.index).split('\n').pop();
+      const right=text.slice(match.index+match[0].length,match.index+match[0].length+145).split('\n')[0];
+      const title=plain(match[1] || match[4]);
+      out.push({title,url,context:plain(left+' '+title+' '+right)});
+    }
   }
   for (const [,raw] of (text || '').matchAll(/<loc>\s*([^<\s]+)\s*<\/loc>/gi)) {
     const url=publicUrl(unescapeHtml(raw),base);
@@ -188,14 +194,18 @@ function usefulPage(url,text) {
   return {url,title,raw,markdown,content,oauth:oauth&&flows&&docPath&&!index&&!specializedFlow(url.pathname+' '+title)};
 }
 async function readProvider(u,read) {
-  const page=await read(READER+u.href,4700);
-  if (!page) return null;
-  const resolved=page.match(/^URL Source:\s*(https?:\/\/\S+)/im)?.[1];
-  if (resolved) {
-    const actual=publicUrl(resolved);
-    if (!actual || !sameSite(u,actual)) return null;
+  for (const [service,timeout] of [[READER,3400],[BACKUP_READER,4400]]) {
+    const page=await read(service+u.href,timeout);
+    if (!page) continue;
+    const resolved=page.match(/^URL Source:\s*(https?:\/\/\S+)/im)?.[1];
+    if (resolved) {
+      const actual=publicUrl(resolved);
+      if (!actual || !sameSite(u,actual)) continue;
+    }
+    const parsed=usefulPage(u,page);
+    if (parsed) return parsed;
   }
-  return usefulPage(u,page);
+  return null;
 }
 async function publicPages(root,entry,toolkit,read) {
   if (!root) return [];
@@ -212,6 +222,7 @@ async function publicPages(root,entry,toolkit,read) {
   const first=unique([supplied?.href,catalogue[0]?.url.href,root.href]).slice(0,2).map(s=>new URL(s));
   await wave(first);
   if (found.some(p=>p.oauth)) return found;
+  if (supplied && toolkit?.authTypes.some(x=>/^OAUTH/.test(x)) && found.some(p=>pilotPolicy(p))) return found;
   function discoveries() {
     return ranked(found.flatMap(p=>links(p.raw,p.url)),root).filter(l=>!seen.has(l.url.href));
   }
@@ -259,15 +270,35 @@ function providerWait(doc) {
   return match?.[1] || '';
 }
 
+function pilotPolicy(page) {
+  if (!/quota|develop(?:ment|er)[-\s]+mode|distribution|publishing|app[-\s]+review|eligibility|sandbox/i.test(page.url.pathname+' '+page.title)) return null;
+  const facts=[];
+  for(const raw of page.raw.split('\n')) {
+    if (/^\s*[#|]|^\s*[-*]?\s*\[/.test(raw)) continue;
+    const line=plain(raw);
+    if (!/\bdevelopment mode\b/i.test(line) || /\b(?:for example|suppose)\b/i.test(line)) continue;
+    const owner=line.match(/\bapp(?:lication)? owner (?:must have|needs?) an? ([\p{L}\d][\p{L}\d &-]{1,45}?) (account|subscription|membership|plan)\b/iu);
+    if (owner) facts.push('The development-mode owner needs a '+owner[1]+' '+owner[2]+'.');
+    const audience=line.match(/\bup to (\d{1,6})\s+(?:authenticated\s+)?(?:[\p{L}\d&.-]+\s+){0,2}users?\s+(?:can|may)\s+use\s+an?\s+app\s+(?:that is\s+)?in\s+development mode\b/iu);
+    if (audience) {
+      facts.push('Development mode admits up to '+audience[1]+' users.');
+      if (/\beach\b[^.]{1,160}\b(?:must|need to|needs to)\b[^.]{1,90}\ballowlist\b/i.test(line)) facts.push('Add each tester to the app allowlist before use.');
+    }
+  }
+  return facts.length ? {page,body:unique(facts).join(' ')} : null;
+}
+
 function registrationPortal(doc,toolkit,root) {
   if (!root) return null;
   const providerLinks=doc?links(doc.raw,doc.url).map(link=>({...link,source:'provider'})):[];
   const toolkitLinks=(toolkit?.refs || []).map(link=>({...link,source:'catalog'}));
   return [...providerLinks,...toolkitLinks].find(link=>{
     if (!sameSite(link.url,root) || /\/(?:docs?|blog|guides?|tutorials?|reference)\//i.test(link.url.pathname)) return false;
+    if (/\brevok\w*|\bdeauthori[sz]\w*|\bdisconnect\w*|remove access|connected (?:apps|applications)|authorized (?:apps|applications)/i.test(link.context || '')) return false;
     const appPath=/\/settings\/(?:api|developers?|applications?|integrations?|apps?)\b|\/(?:my[-_]?apps|apps\/new|oauth\/apps|profile\/integrations)\b/i.test(link.url.pathname);
-    const portalLabel=/developer (?:portal|console|dashboard)|developer center|(?:your|my) (?:apps|integrations)|API settings|app dashboard/i.test(link.title);
-    return appPath || portalLabel;
+    const explicitRegistration=/\/(?:apps|applications?|integrations?)\/(?:create|new|register)\b/i.test(link.url.pathname) || /\b(?:register|create|creating|registration|configure|developer (?:app|portal|console)|API settings)\b/i.test(link.context || '');
+    const portalLabel=/developer (?:portal|console|dashboard)|developer center|API settings|app dashboard/i.test(link.title);
+    return (appPath && explicitRegistration) || portalLabel;
   });
 }
 
@@ -325,6 +356,7 @@ function makeGuide(identity,toolkit,root,pages,managedDoc) {
   // the same wave. Prefer the source that actually gives the next setup detail.
   const score=page=>protocolEndpoints(page).length*3 + (registrationPortal(page,null,root)?2:0) + (providerWait(page)?2:0);
   const doc=verified.sort((a,b)=>score(b)-score(a))[0], home=pages.find(p=>p.url.pathname==='/');
+  const pilot=pages.map(pilotPolicy).find(Boolean);
   const evidence=[],steps=[],blockers=[],openQuestions=[];
   const catalogSource=toolkit ? ['catalog'] : [];
   const providerSource=doc ? ['provider'] : [];
@@ -333,6 +365,7 @@ function makeGuide(identity,toolkit,root,pages,managedDoc) {
   if (toolkit) source('catalog',name+' authentication in Composio',toolkit.url,
     'Listed methods: '+toolkit.authTypes.join(', ')+'. Managed OAuth: '+({yes:'available',no:'unavailable','n/a':'not applicable'}[toolkit.managed] || 'unspecified')+'.');
   if (doc) source('provider',doc.title,doc.url.href,'The developer documentation describes OAuth and the integration’s authorization flow.');
+  if (pilot && pilot.page!==doc) source('pilot-policy',pilot.page.title,pilot.page.url.href,'Provider-published account eligibility or test-audience limits for a development-mode client.');
   if (!doc && home) source('website',home.title,home.url.href,'The public website was reachable. This page did not establish OAuth client registration.','Unverified');
   const addStep=(title,owner,body,url,sourceIds=[])=>steps.push({title,owner,body,...(url?{url}:{}),sourceIds});
   const addBlock=(title,body,sourceIds=[])=>blockers.push({title,body,sourceIds});
@@ -409,6 +442,7 @@ function makeGuide(identity,toolkit,root,pages,managedDoc) {
     const note=setupNote(doc,rankEvidence);
     if (note) addBlock(managed ? note.title+' for your own client' : note.title,note.body,providerSource);
   }
+  if (pilot && (userOauth || providerOnly)) addBlock(managed?'If you register your own development client':'Check development-mode eligibility',pilot.body,[pilot.page===doc?'provider':'pilot-policy']);
   if (userOauth || providerOnly) {
     if (scopeInfo.listed.length) addBlock('Map the pilot action to its permissions','The toolkit’s scope documentation lists '+scopeInfo.listed.join(', ')+'. Check the exact action and the permissions offered on consent before choosing scopes.',catalogSource);
     if (scopeInfo.flagRequirement) {

@@ -1948,6 +1948,9 @@ section[id],
 .field-notes {
   margin-top: 10px;
 }
+.recovery-options {
+  margin-top: 9px;
+}
 .footer nav {
   display: flex;
   align-items: center;

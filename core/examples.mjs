@@ -48,6 +48,8 @@ const sources = {
   allowlist: source("allowlist", "Shopify · Admin API IP allowlist", "https://shopify.dev/docs/apps/build/dev-dashboard/ip-allowlist", "Public installs and new custom installations outside the app owner's organization require an IP allowlist. Shopify explains how to test the permitted network."),
   egress: source("egress", "Composio · Outbound IP addresses", "https://docs.composio.dev/docs/security/outbound-ips", "Composio Cloud publishes four outbound addresses. A self-hosted deployment uses its own network. Check the current list at configuration time."),
   review: source("review", "Shopify · App Store review", "https://shopify.dev/docs/apps/launch/app-store-review/review-process", "Reviewers check the app and listing and may request changes. The review-process page gives no guaranteed turnaround for a specific app."),
+  storeRules: source("storeRules", "Shopify · Public app and installation rules", "https://shopify.dev/docs/apps/launch/shopify-app-store/app-store-requirements", "Sections 2.2–2.4 cover GraphQL, Shopify-initiated installation, immediate OAuth, the return to the app and expiring offline tokens."),
+  privacyHooks: source("privacyHooks", "Shopify · Mandatory privacy webhooks", "https://shopify.dev/docs/apps/build/compliance/privacy-law-compliance", "App Store submissions need verified handlers for the three data-request and deletion topics, including apps that do not store personal data."),
   registration: source("registration", "Shopify · App Store registration", "https://shopify.dev/docs/apps/launch/distribution/revenue-share", "Shopify lists a one-time US$19 registration fee per Partner account, with a waiver for eligible accounts. A single-merchant custom app does not require App Store registration."),
   dashboard: source("dashboard", "Shopify · Dev Dashboard checkpoint", "https://dev.shopify.com/dashboard", "The public dashboard returned HTTP 406 to a scripted request. The private registration and install screens are documented by the providers and were not exercised.", "Unverified"),
 };
@@ -112,7 +114,7 @@ function slackGuide(listen) {
 function driveGuide(all) {
   const scope = scopePrefix + (all ? "drive.readonly" : "drive.file");
   const next = all
-    ? action("Check eligibility before asking for whole-Drive access", "Developer", "Match your feature to Google's permitted restricted-scope categories. Write down why a user picking files would prevent the feature from working. If you only need names, consider the metadata scope, which is also restricted.", ["drive", "verify"], sources.drive.url)
+    ? action("Check eligibility before promising whole-Drive search", "Developer", "Google permits local backup or sync, productivity or education with a primary user interface, and reporting or security about file sharing or access. Identify the fit and explain why a picker would miss the feature. If none fits, pilot selected files.", ["drive", "verify"], sources.drive.url)
     : action("Create a project for the file picker", "Developer", "Choose a Google Cloud project you control. Enable the Drive and Google Picker APIs, record the project number and create a web OAuth client. If it serves an AI agent, decide on Google's agent-client setting at creation. It cannot be changed later.", ["driveToolkit", "pickerSetup", "googleGate"], cloudConsole);
 
   return {
@@ -155,23 +157,26 @@ function driveGuide(all) {
 
 function shopifyGuide(isPublic) {
   const next = isPublic
-    ? action("Create the app in your Partner organization", "Developer", "In Shopify's Dev Dashboard, open the Partner organization that will publish the app. A separate merchant will be able to install only after the app meets the requirements for public distribution. Keep the app in draft while you test.", ["distribution", "review"], shopDashboard)
+    ? action("Build a Shopify-initiated test install", "Developer", "Create the app in your Partner organization and use a dev store. Start the install on Shopify, authenticate immediately and return the merchant to your app. Take the shop identity from that flow. Shopify prohibits asking a merchant to type their store domain during public setup.", ["distribution", "storeRules"], shopDashboard)
     : action("Confirm the merchant before choosing Custom", "Developer + merchant", "Get the merchant's permanent myshopify.com domain. Choose custom distribution only for a single merchant or eligible stores in one Plus organization. If you intend to serve unrelated merchants with this registration, use public distribution.", ["distribution", "shopToolkit"], sources.distribution.url);
 
   return {
     routeLabel: isPublic ? "Custom OAuth · Public distribution" : "Custom OAuth · Merchant install",
     summary: isPublic
-      ? "Create your own Shopify OAuth app and submit it for App Store review. A limited-visibility listing still needs review. A successful dev-store install is an earlier milestone."
+      ? "Register your own client and test the install from Shopify before submitting for App Store review. A successful connection created from a typed shop domain does not prove the public install works. Limited-visibility listings also go through review."
       : "Bring your own Shopify client and give one merchant a custom install link. This route can skip App Store listing review, but you need a valid IP allowlist for a new installation outside your organization.",
     difficulty: isPublic ? "High" : "Moderate",
-    effort: isPublic ? "Half a day estimated for setup and review prep" : "45–90 min estimated",
+    effort: isPublic ? "Half a day estimated once install and webhooks work" : "45–90 min estimated",
     wait: isPublic ? "Shopify review · timing unpublished here" : "Merchant approval and install",
     next,
     steps: [
-      action("Prepare the version and OAuth credentials", "Developer", "Create a version in the Dev Dashboard. Enter your app's URL, select just the scopes your tools need and add the redirect URI from Composio. Release the version, then copy its client ID and secret into a Shopify OAuth2 auth config in Composio.", ["shopToolkit"], sources.shopToolkit.url),
+      action("Prepare the version and OAuth credentials", "Developer", isPublic
+        ? "Configure the app URL, the exact OAuth callback for your Shopify-initiated flow, and read_products for this pilot. Keep the client secret server-side. Verify the connector can bind the authenticated shop without a second domain prompt."
+        : "Create a version in the Dev Dashboard. Enter your app's URL, select just the scopes your tools need and add the redirect URI from Composio. Release the version, then copy its client ID and secret into a Shopify OAuth2 auth config in Composio.", isPublic ? ["shopToolkit", "storeRules"] : ["shopToolkit"], isPublic ? sources.storeRules.url : sources.shopToolkit.url),
       action("Set the app's allowed outbound addresses", "Developer", "In the Dev Dashboard open Settings, then IP allowlist. Use Composio's four current egress IPs if Composio Cloud calls the Admin API. Add your own egress if your backend also calls it. Test the list before enforcing it.", ["allowlist", "egress"], sources.egress.url),
+      ...(isPublic ? [action("Test the public app requirements", "Developer", "Read one product through the GraphQL Admin API. For a background job, test the expiring offline token and its renewal. Implement and verify the three required privacy webhooks in the checklist below before submission.", ["storeRules", "privacyHooks"], sources.privacyHooks.url)] : []),
       isPublic
-        ? action("Exercise a dev-store install, then submit", "Developer + Shopify", "Test consent and a product read on a dev store. Confirm Public distribution and complete App Store registration. Shopify lists a one-time US$19 fee per Partner account unless waived. Submit the listing and reviewer instructions.", ["distribution", "shopToolkit", "registration", "review"], sources.review.url)
+        ? action("Submit the listing and reviewer instructions", "Developer + Shopify", "Confirm Public distribution and complete App Store registration. Shopify lists a one-time US$19 fee per Partner account unless waived. Give the reviewer the Shopify install entry point and one feature they can try on a dev store.", ["distribution", "registration", "review", "storeRules"], sources.review.url)
         : action("Hand the install link to the store owner", "Developer + merchant", "The developer confirms Custom distribution and generates the store's install link. The owner installs and grants the scopes. Connect the permanent store subdomain in Composio, check for an Active connection and try one permitted read.", ["distribution", "shopToolkit"], sources.distribution.url),
     ],
     blockers: [
@@ -183,13 +188,14 @@ function shopifyGuide(isPublic) {
     artifact: {
       title: isPublic ? "Reviewer handoff checklist" : "One-merchant setup card",
       text: (isPublic ? "Distribution: Public (confirm after testing)" : "Distribution: Custom (confirm merchant first)") +
-        "\nExample pilot operation: read one product\nScope for this example: read_products\nDefault Composio redirect URI: " + callback +
+        "\nExample pilot operation: read one product\nScope for this example: read_products" +
+        (isPublic ? "\nOAuth callback: register the exact callback for the Shopify-initiated flow" : "\nDefault Composio redirect URI: " + callback) +
         "\nApp setting: allowlist the current Composio Cloud egress addresses" +
-        (isPublic ? "\nReviewer steps: install, consent, connect store, read one product\nLogin details: share only through the private review form if needed" : "\nStore input: use the permanent subdomain only\nMerchant sign-off: installed and connected account shows Active"),
+        (isPublic ? "\nReviewer steps: begin on Shopify, consent, return to app UI, read one product with GraphQL\nPrivacy webhook topics: customers/data_request, customers/redact, shop/redact\nBackground jobs: verify offline-token renewal" : "\nStore input: use the permanent subdomain only\nMerchant sign-off: installed and connected account shows Active"),
     },
-    evidence: ["shopToolkit", "distribution", "allowlist", "egress", ...(isPublic ? ["registration", "review"] : []), "dashboard"],
+    evidence: ["shopToolkit", "distribution", "allowlist", "egress", ...(isPublic ? ["storeRules", "privacyHooks", "registration", "review"] : []), "dashboard"],
     openQuestions: isPublic
-      ? ["What will Shopify request on review of this exact app and listing? The review page gives no committed approval date."]
+      ? ["Can the chosen connector complete a Shopify-initiated install and renew the merchant's offline token without manual domain entry? This handoff still needs an authenticated test."]
       : ["Will this app ever need to serve an unrelated merchant? Confirm before choosing distribution for this registration."],
   };
 }

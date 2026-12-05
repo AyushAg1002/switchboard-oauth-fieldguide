@@ -130,6 +130,23 @@ test('a cross-origin public-reader redirect is discarded',async()=>{
   const g=await research(input,{fetcher:f.fetcher});
   assert.equal(g.routeLabel,'OAuth unconfirmed');
 });
+test('a second fixed reader can recover primary evidence and a revocation page cannot become the setup action',async()=>{
+  const u='https://developers.violettools.org/docs/authentication/';
+  const f=fixture({['https://markdown.new/'+u]:page(u,'OAuth authentication','Register an OAuth client with a callback URL.\nA user can revoke access on their [My Apps](https://violettools.org/settings/apps) page.')});
+  const g=await research(u,{fetcher:f.fetcher});
+  assert.equal(g.routeLabel,'Provider OAuth');assert.equal(g.next.url,u);
+  assert.ok(g.evidence.some(s=>s.url===u && s.status==='Documented'));
+});
+test('a separate official quota page can supply pilot eligibility without being treated as OAuth registration proof',async()=>{
+  const url='https://developer.acme.com/documentation/quota-modes';
+  const f=fixture({[catalog+'acme.md']:record({managed:'No',refs:'[Developer dashboard](https://developer.acme.com/dashboard)'}),
+    [reader+url]:page(url,'Quota modes','The app owner must have an Acme Plus account for apps in development mode to function.\nUp to 5 authenticated Acme users can use an app that is in development mode. Each user will need to be added to the allowlist before use.')});
+  const g=await research(url,{fetcher:f.fetcher});
+  assert.equal(g.routeLabel,'Your own OAuth client');
+  const policy=g.blockers.find(b=>b.title==='Check development-mode eligibility');
+  assert.match(policy.body,/Acme Plus/);assert.match(policy.body,/up to 5 users/);assert.match(policy.body,/allowlist/);
+  assert.equal(g.evidence.find(s=>s.id==='pilot-policy').url,url);assert.ok(!g.evidence.some(s=>s.id==='provider'));
+});
 test('internal hosts, credentials, custom ports and non-HTTPS schemes never get fetched',async()=>{
   const f=fixture({});
   for(const value of ['http://127.0.0.1','https://[::1]','localhost','https://server.internal/a','https://a.nip.io/','javascript:alert(1)','https://login:pw@acme.com','https://acme.com:8443','file:///etc/hosts'])
