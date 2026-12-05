@@ -230,7 +230,11 @@ function usefulPage(url,text) {
   return {url,title,raw,markdown,content,incoming,oauth:oauth&&flows&&(docPath || providerRole)&&!incoming&&!index&&!specializedFlow(url.pathname+' '+title)};
 }
 async function readProvider(u,read) {
-  for (const [service,timeout] of [[READER,3400],[BACKUP_READER,4400]]) {
+  // Some policy sites put route exceptions in callouts omitted by a prose-only
+  // rendition. Try the layout-preserving conversion first for those paths.
+  const readers=[[READER,3400],[BACKUP_READER,4400]];
+  if (/app[-_/]review|approval[-_/]process|quota[-_/]modes|distribut(?:e|ion)\//i.test(u.pathname)) readers.reverse();
+  for (const [service,timeout] of readers) {
     const page=await read(service+u.href,timeout);
     if (!page) continue;
     const header=page.slice(0,1400).split(/Markdown Content:\s*/i)[0];
