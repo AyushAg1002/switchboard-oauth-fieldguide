@@ -28,6 +28,8 @@ curl --no-buffer http://127.0.0.1:4173/api/research \
 
 The response is newline-delimited JSON. Events have a `type` of `progress`, `result`, or `error`. A `result` contains a `guide` object. A `200` response can still contain an error event after streaming starts; consumers should read the complete stream. A guide can be a partial result when provider evidence is unavailable. Input is capped at 2,048 bytes and a query at 240 characters; the research layer applies narrower validation to names and URLs.
 
+An optional `clientMode` field accepts `managed` or `own`. The default is `managed`. Where evidence supports both choices, `own` requests a developer-owned client route and registration worksheet. The requested route does not establish that a provider offers it; the guide may instead explain what remains unconfirmed. Cache entries and joined jobs are separated by client mode.
+
 The running service coalesces requests for the same lookup, permits four distinct research jobs per instance, limits each job to 32 listeners and caches documented results for four hours. Cache entries and job limits are per process or Worker instance, not globally coordinated. A caller disconnecting does not cancel the shared job.
 
 ## Optional Azure review in the local server

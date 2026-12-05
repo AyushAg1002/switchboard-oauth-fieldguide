@@ -52,3 +52,13 @@ test("input limits, cross-site requests and unavailable sources preserve a recov
   assert.equal((await events(await handler(request("sample")))).at(-1).type,"error");
   assert.equal(run,1);
 });
+test("managed and developer-owned lookups use separate cache entries",async()=>{
+  const seen=[];
+  const handler=createResearchHandler({lookup:async(q,{clientMode})=>{seen.push(clientMode);return {...live,routeLabel:clientMode};}});
+  const make=clientMode=>new Request(base+"api/research",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({query:"sample",clientMode})});
+  assert.equal((await events(await handler(make("managed")))).at(-1).guide.routeLabel,"managed");
+  assert.equal((await events(await handler(make("own")))).at(-1).guide.routeLabel,"own");
+  assert.equal((await events(await handler(make("managed")))).at(-1).guide.routeLabel,"managed");
+  assert.deepEqual(seen,["managed","own"]);
+  assert.equal((await handler(make("other"))).status,400);
+});

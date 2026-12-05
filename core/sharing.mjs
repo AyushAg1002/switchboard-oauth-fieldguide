@@ -24,7 +24,10 @@ export function isGuide(g) {
     list(g.blockers, 18, cited) && list(g.openQuestions, 18, q => string(q)) &&
     list(g.evidence, 36, v => v && string(v.id, 100) && string(v.title) && https(v.url) &&
       (!v.detail || string(v.detail)) && ["Tested","Documented","Unverified"].includes(v.status)) &&
-    (!g.artifact || (string(g.artifact.title) && string(g.artifact.text, 16_000)));
+    (!g.artifact || (string(g.artifact.title) && string(g.artifact.text, 16_000))) &&
+    (!g.lookup || (g.mode === "live" && typeof g.lookup.query === "string" && /^[a-z0-9_]{1,80}$/.test(g.lookup.query) &&
+      ["managed", "own"].includes(g.lookup.clientMode) && Array.isArray(g.lookup.availableClientModes) &&
+      g.lookup.availableClientModes.length === 2 && g.lookup.availableClientModes.includes("managed") && g.lookup.availableClientModes.includes("own")));
 }
 
 async function boundedRead(stream, maximum) {

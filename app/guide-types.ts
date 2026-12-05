@@ -14,6 +14,7 @@ export type Evidence = {
   detail?: string;
   status: "Documented" | "Tested" | "Unverified";
 };
+export type ClientMode = "managed" | "own";
 export type Guide = {
   id: string;
   name: string;
@@ -31,6 +32,11 @@ export type Guide = {
   artifact?: { title: string; text: string };
   evidence: Evidence[];
   openQuestions: string[];
+  lookup?: {
+    query: string;
+    clientMode: ClientMode;
+    availableClientModes: ClientMode[];
+  };
 };
 export type Example = {
   id: string;

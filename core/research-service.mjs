@@ -21,8 +21,12 @@ async function readQuery(request) {
       if (size > 2048) { await reader.cancel(); return null; }
       chunks.push(value);
     }
-    const value = JSON.parse(await new Blob(chunks).text()).query;
-    return typeof value === "string" && value.trim().length > 0 && value.trim().length <= 240 ? value.trim() : null;
+    const input = JSON.parse(await new Blob(chunks).text());
+    const value = input?.query;
+    const clientMode = input?.clientMode ?? "managed";
+    return typeof value === "string" && value.trim().length > 0 && value.trim().length <= 240 && ["managed", "own"].includes(clientMode)
+      ? { query: value.trim(), clientMode }
+      : null;
   } catch { return null; } finally { reader.releaseLock(); }
 }
 
@@ -39,10 +43,11 @@ export function createResearchHandler({lookup=research, synthesize=synthesizeGui
     if (request.method !== "POST") return new Response("Use POST.",{status:405,headers:{Allow:"POST"}});
     const origin = request.headers.get("origin");
     if (origin && origin !== new URL(request.url).origin) return fail("Open Switchboard to start a lookup.",403);
-    const query = await readQuery(request);
-    if (!query) return fail("Enter an app name or a public website, up to 240 characters.",400);
+    const input = await readQuery(request);
+    if (!input) return fail("Enter an app name or a public website, up to 240 characters, and choose a valid client route.",400);
+    const {query, clientMode} = input;
     // URL paths may be case-sensitive. Preserve them in the cache key.
-    const key = /[/:.?]/.test(query) ? query : query.toLowerCase();
+    const key = clientMode + "\n" + (/[/:.?]/.test(query) ? query : query.toLowerCase());
     clean();
     const cached = recent.get(key);
     if (cached) return new Response(new Blob([event({type:"progress",message:"Opening the recent research for this provider"}),event({type:"result",guide:cached.guide})]),{headers});
@@ -71,7 +76,7 @@ export function createResearchHandler({lookup=research, synthesize=synthesizeGui
       const onProgress = message => broadcast({type:"progress",message});
       void (async () => {
         try {
-          let guide = await lookup(query,{onProgress});
+          let guide = await lookup(query,{onProgress,clientMode});
           // Only trusted operator-side configuration can enable model calls.
           if (env.FIELDGUIDE_AZURE_KEY && env.FIELDGUIDE_AZURE_ENDPOINT && env.reserveModelCall && await env.reserveModelCall()) {
             onProgress("Reviewing the evidence and ordering the next actions");

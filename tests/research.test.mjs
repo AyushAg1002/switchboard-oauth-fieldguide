@@ -26,6 +26,57 @@ test('managed catalog route survives optional custom instructions and an API key
   assert.ok(g.evidence.some(s=>s.id==='catalog'));
   assert.ok(progress.length>=3);
 });
+test('a selectable developer-owned route builds a sourced registration packet and an agent identity check',async()=>{
+  const callback='https://backend.composio.dev/api/v1/auth-apps/add';
+  const portal='https://acme.com/profile/integrations', doc='https://acme.com/developers/oauth';
+  const refs='### How do I set up custom OAuth credentials for Acme?\nUse your own Acme integration for your branding.\n'+
+    '### Create the Acme integration\n1. Go to [Acme integrations]('+portal+') and click **New integration**.\n'+
+    '2. Set the integration type to **Public**.\n3. Under **Redirect URI**, select the **Web** platform and enter `'+callback+'`.\n'+
+    '4. Under **Capabilities**, choose only the access you need. Acme uses capabilities instead of OAuth scopes.\n'+
+    '### Create the auth config in Composio\n1. Enter a redirect URI such as `https://wrong.composio.dev/auth/example`.';
+  const action='### Get current user\n**Slug:** `ACME_GET_CURRENT_USER`\nReturns the currently authenticated account.\n#### Output\n| `successful` | boolean | Yes | Success |';
+  const f=fixture({[catalog+'acme.md']:record({refs})+action,[reader+doc]:page(doc,'OAuth clients','Register your OAuth client and configure its callback URL.')});
+  const input=doc+'?private_token=redacted';
+  const [managed,own]=await Promise.all(['managed','own'].map(clientMode=>research(input,{clientMode,fetcher:f.fetcher})));
+  assert.deepEqual(managed.lookup,{query:'acme',clientMode:'managed',availableClientModes:['managed','own']});
+  assert.deepEqual(own.lookup,{...managed.lookup,clientMode:'own'});
+  assert.equal(managed.routeLabel,'Managed OAuth');assert.equal(own.routeLabel,'Your own OAuth client');assert.match(own.summary,/also offers managed/);
+  assert.ok(!managed.steps.some(s=>s.title==='Register the callback'));assert.ok(!own.steps.some(s=>s.title.startsWith('Start a managed')));
+  assert.equal(own.next.url,portal);assert.match(own.next.body,/New integration/);assert.ok(own.next.sourceIds.includes('catalog'));
+  assert.match(own.steps.find(s=>s.title==='Register the callback').body,/Redirect URI.*Web/);
+  assert.ok(own.steps.find(s=>s.owner==='Agent').body.includes('ACME_GET_CURRENT_USER'));
+  assert.ok(own.steps.findIndex(s=>s.owner==='Pilot user')<own.steps.findIndex(s=>s.owner==='Agent'));
+  assert.equal(own.artifact.title,'OAuth registration worksheet');assert.match(own.artifact.text,/Integration type: Public/);
+  assert.ok(own.artifact.text.includes(callback));assert.match(own.artifact.text,/Minimum capabilities/);assert.doesNotMatch(JSON.stringify(own),/wrong\.composio|private_token/);
+});
+test('managed status, a generic credentials suggestion, an empty FAQ and an unsupported FAQ never establish a custom client',async()=>{
+  for (const refs of ['Use your own credentials for production.','### How do I set up custom OAuth credentials for Acme?\n### Troubleshooting','### How do I set up custom OAuth credentials for Acme?\nCustom OAuth credentials are not supported.']) {
+    const f=fixture({[catalog+'acme.md']:record({auth:'OAUTH2, API_KEY',refs})});
+    const own=await research('Acme',{clientMode:'own',fetcher:f.fetcher});
+    assert.equal(own.lookup,undefined);assert.equal(own.routeLabel,'Developer-owned route to confirm');
+    assert.equal(own.next.title,'Confirm custom OAuth availability');assert.equal(own.artifact,undefined);
+  }
+  const f=fixture({[catalog+'acme.md']:record({auth:'API_KEY',managed:'N/A',refs:'### How do I set up custom OAuth credentials for Acme?\nUse your own OAuth client.'})});
+  const g=await research('Acme',{clientMode:'own',fetcher:f.fetcher});assert.equal(g.routeLabel,'Alternative authentication');assert.equal(g.lookup,undefined);
+});
+test('a different-domain vendor console needs a matching label and registration action in the catalog',async()=>{
+  const base='### How do I set up custom OAuth credentials for Acme?\nUse your own Acme OAuth client.\n### Create the app\n';
+  for (const [link,expected] of [['https://portal.vendor.com/',true],['https://portal.unrelated.com/',false]]) {
+    const f=fixture({[catalog+'acme.md']:record({refs:base+'1. Sign in to [Vendor portal]('+link+'), open **App registrations**, then click **New registration**.'})});
+    const g=await research('Acme',{clientMode:'own',fetcher:f.fetcher});
+    assert.equal(g.next.url===link,expected);assert.ok(!f.seen.includes(link));
+  }
+});
+test('sample and ambiguous redirects and actions requiring extra inputs do not become agent setup instructions',async()=>{
+  const refs='### How do I set up custom OAuth credentials for Acme?\nUse your own Acme OAuth client.\n### Create the app\n'+
+    '1. For example, enter the redirect URI `https://sample.composio.dev/auth/callback`.\n'+
+    '2. For one platform enter the redirect URI `https://one.composio.dev/auth/callback`.\n'+
+    '3. For another platform enter the redirect URI `https://two.composio.dev/auth/callback`.\n';
+  const action='### Get current user\n**Slug:** `ACME_GET_CURRENT_USER`\nReturns the authenticated user.\n#### Input Parameters\n| `id` | string | Yes | Required user ID |\n#### Output\n';
+  const f=fixture({[catalog+'acme.md']:record({refs})+action});const own=await research('Acme',{clientMode:'own',fetcher:f.fetcher});
+  assert.ok(own.steps.some(s=>s.title==='Register the callback'));assert.doesNotMatch(own.artifact.text,/(?:one|two|sample)\.composio/);
+  assert.ok(!own.steps.some(s=>s.owner==='Agent'));assert.doesNotMatch(own.artifact.text,/ACME_GET_CURRENT_USER/);
+});
 test('mixed API key and OAuth with no managed client requires BYO',async()=>{
   const f=fixture({[catalog+'acme.md']:record({auth:'API_KEY, OAUTH2',managed:'No',refs:'1. Set the callback URL in the OAuth client.'})});
   const g=await research('Acme',{fetcher:f.fetcher});

@@ -23,6 +23,7 @@ import { ProviderMark } from "./brand";
 import {
   httpsLink,
   type Guide,
+  type ClientMode,
   type Example,
   type Evidence,
   type Step,
@@ -126,6 +127,90 @@ export async function copyText(value: string) {
   focused?.focus({ preventScroll: true });
   return copied;
 }
+
+function PilotHandoff({ guide }: { guide: Guide }) {
+  const registration = guide.artifact?.title === "OAuth registration worksheet";
+  const cited = guide.evidence.filter((source) =>
+    guide.next.sourceIds?.includes(source.id),
+  );
+  const template = [
+    guide.name + " · " + guide.routeLabel,
+    "Research date: " + guide.asOf,
+    "Next action (" + guide.next.owner + "): " + guide.next.title,
+    guide.next.body,
+    "Hands-on effort: " + guide.effort,
+    "External wait: " + guide.wait,
+    ...cited.map(
+      (source) =>
+        "Source (" + source.status + "): " + source.title + " — " + source.url,
+    ),
+    "",
+    guide.artifact!.text,
+    ...(guide.openQuestions.length
+      ? [
+          "",
+          "Open questions",
+          ...guide.openQuestions.map((question) => "- " + question),
+        ]
+      : []),
+  ].join("\n");
+  const [draft, setDraft] = useState({ base: template, value: template });
+  const [feedback, setFeedback] = useState({ value: "", message: "" });
+  const value = draft.base === template ? draft.value : template;
+  const notice = feedback.value === value ? feedback.message : "";
+  return (
+    <div className="pilot-editor">
+      <label htmlFor="pilot-handoff">
+        {registration ? "Registration draft" : "Handoff draft"}
+      </label>
+      <p id="pilot-note">
+        Add your pilot action and test result here. Copy the text to send your
+        edits. The guide link opens the sourced version. Keep credentials in
+        your own tools.
+      </p>
+      <textarea
+        id="pilot-handoff"
+        aria-describedby="pilot-note"
+        value={value}
+        rows={10}
+        maxLength={30000}
+        onChange={(event) =>
+          setDraft({ base: template, value: event.currentTarget.value })
+        }
+      />
+      <div className="pilot-copy">
+        <button
+          type="button"
+          className="secondary"
+          disabled={!value.trim()}
+          onClick={async () => {
+            const ok = await copyText(value);
+            setFeedback({
+              value,
+              message: ok
+                ? registration
+                  ? "Worksheet copied."
+                  : "Handoff copied."
+                : "Select the draft and copy it manually.",
+            });
+            if (!ok) {
+              const field = document.getElementById(
+                "pilot-handoff",
+              ) as HTMLTextAreaElement | null;
+              field?.focus();
+              field?.select();
+            }
+          }}
+        >
+          <Copy size={15} />
+          {registration ? "Copy worksheet" : "Copy handoff"}
+        </button>
+        <span role="status">{notice}</span>
+      </div>
+    </div>
+  );
+}
+
 export function GuideReader({
   guide,
   fromSnapshot,
@@ -136,6 +221,7 @@ export function GuideReader({
   onLibrary,
   onShare,
   onResearchUrl,
+  modeRequest,
 }: {
   guide: Guide;
   fromSnapshot: boolean;
@@ -146,6 +232,14 @@ export function GuideReader({
   onLibrary: () => void;
   onShare: () => void;
   onResearchUrl: (url: string) => void;
+  modeRequest: {
+    target: ClientMode | null;
+    loading: boolean;
+    error: string;
+    progress: string;
+    change: (mode: ClientMode) => void;
+    cancel: () => void;
+  };
 }) {
   const [copiedArtifact, setCopiedArtifact] = useState({
     text: "",
@@ -311,6 +405,74 @@ export function GuideReader({
               </div>
             </div>
           )}
+          {guide.mode === "live" && guide.lookup && (
+            <div className="client-choice">
+              <div className="scenario-row">
+                <span id="client-choice-label" className="scenario-label">
+                  OAuth client
+                </span>
+                <div
+                  className="scenario-options"
+                  role="group"
+                  aria-labelledby="client-choice-label"
+                >
+                  {guide.lookup.availableClientModes.map((mode) => {
+                    const active = mode === guide.lookup!.clientMode;
+                    return (
+                      <button
+                        key={mode}
+                        id={"client-mode-" + mode}
+                        type="button"
+                        aria-pressed={active}
+                        aria-disabled={modeRequest.loading}
+                        onClick={() => modeRequest.change(mode)}
+                      >
+                        {active && <Check size={14} />}{" "}
+                        {mode === "managed"
+                          ? "Use Composio’s client"
+                          : "Register my own client"}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+              {modeRequest.target && (
+                <div className="mode-feedback">
+                  {modeRequest.loading ? (
+                    <>
+                      <span role="status">
+                        Checking{" "}
+                        {modeRequest.target === "own"
+                          ? "developer-owned registration"
+                          : "managed OAuth"}
+                        {modeRequest.progress
+                          ? " · " + modeRequest.progress
+                          : "…"}
+                      </span>
+                      <button
+                        type="button"
+                        className="plain-button"
+                        onClick={modeRequest.cancel}
+                      >
+                        Cancel
+                      </button>
+                    </>
+                  ) : modeRequest.error ? (
+                    <>
+                      <span role="alert">{modeRequest.error}</span>
+                      <button
+                        type="button"
+                        className="plain-button"
+                        onClick={() => modeRequest.change(modeRequest.target!)}
+                      >
+                        Retry this route
+                      </button>
+                    </>
+                  ) : null}
+                </div>
+              )}
+            </div>
+          )}
         </div>
       </div>
       <div className="reader-body frame">
@@ -445,33 +607,42 @@ export function GuideReader({
                 <PencilRuler size={15} /> Setup material
               </span>
               <h2>{guide.artifact.title}</h2>
-              <div className="snippet">
-                <div className="snippet-bar">
-                  <FileCode2 size={17} />
-                  <button
-                    type="button"
-                    onClick={async () =>
-                      setCopiedArtifact({
-                        text: guide.artifact!.text,
-                        status: (await copyText(guide.artifact!.text))
-                          ? "Copied"
-                          : "Select the text and copy it manually.",
-                      })
-                    }
-                  >
-                    {copyState === "Copied" ? (
-                      <Check size={14} />
-                    ) : (
-                      <Copy size={14} />
-                    )}{" "}
-                    {copyState === "Copied" ? "Copied" : "Copy"}
-                  </button>
-                </div>
-                <pre tabIndex={0}>{guide.artifact.text}</pre>
-              </div>
-              <span className="copy-note" role="status">
-                {copyState}
-              </span>
+              {guide.mode === "live" &&
+              ["Pilot handoff", "OAuth registration worksheet"].includes(
+                guide.artifact.title,
+              ) ? (
+                <PilotHandoff guide={guide} />
+              ) : (
+                <>
+                  <div className="snippet">
+                    <div className="snippet-bar">
+                      <FileCode2 size={17} />
+                      <button
+                        type="button"
+                        onClick={async () =>
+                          setCopiedArtifact({
+                            text: guide.artifact!.text,
+                            status: (await copyText(guide.artifact!.text))
+                              ? "Copied"
+                              : "Select the text and copy it manually.",
+                          })
+                        }
+                      >
+                        {copyState === "Copied" ? (
+                          <Check size={14} />
+                        ) : (
+                          <Copy size={14} />
+                        )}{" "}
+                        {copyState === "Copied" ? "Copied" : "Copy"}
+                      </button>
+                    </div>
+                    <pre tabIndex={0}>{guide.artifact.text}</pre>
+                  </div>
+                  <span className="copy-note" role="status">
+                    {copyState}
+                  </span>
+                </>
+              )}
             </section>
           )}
           <section className="guide-section" id="evidence" tabIndex={-1}>

@@ -29,7 +29,12 @@ import { examples, getExample } from "../core/examples.mjs";
 import { guideLink, readGuideLink } from "../core/sharing.mjs";
 import { BrandMark, ProviderMark, RouteDiagram } from "./brand";
 import { GuideReader, copyText } from "./guide-reader";
-import { type Example, type Guide, isGuide } from "./guide-types";
+import {
+  type ClientMode,
+  type Example,
+  type Guide,
+  isGuide,
+} from "./guide-types";
 
 const library = examples as Example[];
 const userGuideUrl =
@@ -139,6 +144,9 @@ export default function Home() {
   const [lookup, setLookup] = useState<Display>("idle");
   const [missingScenario, setMissingScenario] = useState<Example | null>(null);
   const [messages, setMessages] = useState<string[]>([]);
+  const [guideActivity, setGuideActivity] = useState<string[]>([]);
+  const [researchInput, setResearchInput] = useState("");
+  const [requestedMode, setRequestedMode] = useState<ClientMode | null>(null);
   const [problem, setProblem] = useState("");
   const [modal, setModal] = useState<"method" | "share" | null>(null);
   const [shareUrl, setShareUrl] = useState("");
@@ -161,6 +169,9 @@ export default function Home() {
     setMissingScenario(null);
     setProblem("");
     setMessages([]);
+    setGuideActivity([]);
+    setResearchInput("");
+    setRequestedMode(null);
     setShareUrl("");
     setShareNote("");
     setCopied(false);
@@ -264,24 +275,30 @@ export default function Home() {
     token: number,
     scroll: boolean,
     activity: string[] = [],
+    sourceQuery: string = "",
   ) => {
     if (token !== version.current) return;
+    let destination: string;
+    try {
+      destination = await guideLink(next, nextOption);
+    } catch {
+      // A long guide can still be read. Avoid leaving the preceding route in the address bar.
+      destination = window.location.pathname + window.location.search;
+    }
+    if (token !== version.current) return;
+    const url = new URL(destination, window.location.href);
+    if (
+      url.origin === window.location.origin &&
+      window.location.href !== url.href
+    ) {
+      window.history.pushState(null, "", url);
+    }
     clearStatus();
-    setMessages(activity);
+    setGuideActivity(activity);
+    setResearchInput(sourceQuery);
     setGuide(next);
     setOption(nextOption);
     if (scroll) moveToTop(true);
-    try {
-      const url = await guideLink(next, nextOption);
-      if (token !== version.current) return;
-      if (
-        new URL(url, window.location.href).origin === window.location.origin &&
-        window.location.href !== url
-      )
-        window.history.pushState(null, "", url);
-    } catch {
-      /* The guide remains readable when a snapshot cannot fit in a URL. Share offers a fallback message. */
-    }
   };
   const choose = (id: string, proposed: string) => {
     const item = library.find((x) => x.id === id);
@@ -298,24 +315,38 @@ export default function Home() {
     interrupt();
     setLookup("idle");
     setMessages([]);
+    setRequestedMode(null);
     setProblem("");
-    requestAnimationFrame(() => input.current?.focus());
+    requestAnimationFrame(() => {
+      if (guide?.lookup)
+        document
+          .getElementById(
+            "client-mode-" + (requestedMode || guide.lookup.clientMode),
+          )
+          ?.focus();
+      else input.current?.focus();
+    });
   };
-  const run = async (event?: FormEvent, documentationUrl?: string) => {
+  const run = async (
+    event?: FormEvent,
+    lookupQuery?: string,
+    clientMode?: ClientMode,
+  ) => {
     event?.preventDefault();
     setMissingScenario(null);
-    const value = (documentationUrl || query).trim();
+    const value = (lookupQuery || query).trim();
     if (!value) {
       input.current?.focus();
       return;
     }
-    const curated = documentationUrl ? undefined : matchExample(value);
+    const curated = lookupQuery || clientMode ? undefined : matchExample(value);
     if (curated) {
       choose(curated.id, curated.defaultOption);
       return;
     }
     const ticket = interrupt();
-    if (documentationUrl) {
+    setRequestedMode(clientMode || null);
+    if (lookupQuery && !clientMode) {
       setQuery(value);
       setGuide(null);
       setOption("");
@@ -345,7 +376,10 @@ export default function Home() {
           "Content-Type": "application/json",
           Accept: "application/x-ndjson",
         },
-        body: JSON.stringify({ query: value }),
+        body: JSON.stringify({
+          query: value,
+          ...(clientMode ? { clientMode } : {}),
+        }),
         signal: abort.signal,
       });
       if (!response.ok) {
@@ -407,7 +441,17 @@ export default function Home() {
         throw new Error(
           "The lookup ended before a guide was ready. Try again or enter the provider’s developer website.",
         );
-      await showGuide(found, "", ticket, true, activity);
+      const result = found as Guide;
+      if (
+        clientMode &&
+        (result.lookup?.clientMode !== clientMode ||
+          result.lookup.query !== guide?.lookup?.query)
+      ) {
+        throw new Error(
+          "The sources returned for this lookup could not confirm the selected route. You can retry with this guide still open.",
+        );
+      }
+      await showGuide(result, "", ticket, !clientMode, activity, value);
     } catch (err) {
       if (ticket !== version.current) return;
       setLookup("error");
@@ -493,13 +537,32 @@ export default function Home() {
             key={guide.id}
             guide={guide}
             fromSnapshot={fromSnapshot}
-            lookupActivity={messages}
+            lookupActivity={guideActivity}
             example={example}
             selectedOption={option}
             onChoose={choose}
             onLibrary={() => home("library")}
             onShare={share}
             onResearchUrl={(url) => void run(undefined, url)}
+            modeRequest={{
+              target: requestedMode,
+              loading: lookup === "running",
+              error: lookup === "error" ? problem : "",
+              progress: messages[messages.length - 1] || "",
+              change: (mode) => {
+                if (
+                  !guide.lookup ||
+                  lookup === "running" ||
+                  mode === guide.lookup.clientMode
+                )
+                  return;
+                const source = fromSnapshot
+                  ? guide.lookup.query
+                  : researchInput || guide.lookup.query;
+                void run(undefined, source, mode);
+              },
+              cancel,
+            }}
           />
         ) : (
           <>

@@ -1978,6 +1978,63 @@ section[id],
 .recovery-options {
   margin-top: 9px;
 }
+.mode-feedback,
+.pilot-copy {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.mode-feedback {
+  margin-top: 8px;
+  color: var(--sub);
+  font-size: 14px;
+}
+.client-choice button[aria-disabled="true"] {
+  cursor: progress;
+}
+.pilot-editor {
+  padding: 15px;
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.pilot-editor label {
+  display: block;
+  font-size: 15px;
+  font-weight: 650;
+  color: var(--night);
+}
+.guide-section .pilot-editor p {
+  margin: 4px 0 9px;
+  color: var(--sub);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.pilot-editor textarea {
+  display: block;
+  resize: vertical;
+  width: 100%;
+  min-height: 8em;
+  border: 1px solid #c8c1d6;
+  border-radius: 7px;
+  background: #fbfaff;
+  padding: 10px;
+  font: 14px/1.5 var(--mono);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.pilot-editor textarea:focus-visible {
+  outline: 3px solid #8272dc;
+  outline-offset: 2px;
+}
+.pilot-copy {
+  margin-top: 9px;
+}
+.pilot-copy span {
+  font-size: 13px;
+  color: var(--sub);
+}
 .footer nav {
   display: flex;
   align-items: center;

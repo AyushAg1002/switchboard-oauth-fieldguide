@@ -110,6 +110,23 @@ function links(text,base) {
   }
   return out;
 }
+
+function identityCheck(markdown,slug) {
+  const tools=markdown.split(/^## (?:Tools|Actions)\s*$/im)[1]?.split(/^## /m)[0];
+  if (!tools) return '';
+  for (const block of tools.split(/^### /m).slice(1)) {
+    const title=block.split('\n',1)[0].trim();
+    if (!/^(?:(?:get|retrieve|fetch) (?:the |my |your )?(?:(?:current(?:ly authenticated)?|authenticated|logged[- ]in) (?:user|account)(?: profile| information)?|(?:my |your )profile|me)|test auth(?:entication)?)$/i.test(title)) continue;
+    const id=block.match(/^\*\*Slug:\*\*\s*`([A-Z0-9_]{2,120})`\s*$/m)?.[1];
+    if (!id?.startsWith(slug.toUpperCase()+'_') || !/^#### Output\b/im.test(block)) continue;
+    const inputs=block.split(/^#### Output\b/im)[0];
+    if (/^\|[^\n]+\|\s*(?:yes|required|true)\s*\|/im.test(inputs) ||
+        !/\b(?:authenticated|signed[- ]in|current(?:ly)?|verif(?:y|ies)|checks? (?:the )?auth)\b/i.test(inputs.split('\n').slice(1).join(' '))) continue;
+    return id;
+  }
+  return '';
+}
+
 function toolkitRecord(markdown,slug) {
   if (!markdown) return null;
   const section = markdown.split(/^## (?:Tools|Actions|Triggers)\s*$/im)[0];
@@ -129,7 +146,7 @@ function toolkitRecord(markdown,slug) {
   const domains=unique([...(markdown.matchAll(/https?:\/\/([a-z0-9.-]+)(?=[:/?#\s`)"']|$)/gi))]
     .map(m=>publicUrl('https://'+m[1])).filter(Boolean).map(u=>site(u.hostname))
     .filter(host=>normalize(host.split('.')[0])===normalize(slug)));
-  return {name,authTypes,managed,section,refs,domains,url:COMPOSIO+'/toolkits/'+slug};
+  return {name,slug,authTypes,managed,section,refs,domains,identityAction:identityCheck(markdown,slug),url:COMPOSIO+'/toolkits/'+slug};
 }
 
 async function indexedToolkit(identity,read) {
@@ -390,6 +407,60 @@ function registrationPortal(doc,toolkit,root) {
   return candidates.sort((a,b)=>b.score-a.score)[0]?.link || null;
 }
 
+// Composio's toolkit guides place the provider's registration instructions
+// before a separate dashboard walkthrough. Only lift fields from that first
+// part. Troubleshooting, sample code and action-reference examples are not
+// evidence of what a developer should enter in a registration form.
+function customClientSetup(toolkit,root) {
+  if (!toolkit) return null;
+  const heading=/^#{2,4}\s+(?:(?:How (?:do|can) I (?:set up|configure|use)|(?:Set(?:ting)? up|Configur(?:e|ing)|Us(?:e|ing)|Creat(?:e|ing)|Register(?:ing)?))\b[^\n]{0,56}\b(?:custom OAuth credentials|(?:my|your|our) own (?:[\w-]+ ){0,3}OAuth (?:client|app(?:lication)?|credentials?))|Custom OAuth credentials)\b[^\n]*$/im;
+  const marker=heading.exec(toolkit.section);
+  if (!marker) return null;
+  const article=toolkit.section.slice(marker.index+marker[0].length).split(/^#{1,2}\s|^#{3,4}\s+(?:How|Why|When|What|Where|Who|Which|Can|Does|Do|Is|Are|Troubleshoot)\b/im)[0];
+  const prose=plain(article.replace(/^`{3}[^\n]*\n[\s\S]*?^`{3}[^\n]*$/gm,'').split('\n').filter(l=>!/^\s*[#!>]/.test(l)).join(' '));
+  if (/\b(?:custom OAuth|own (?:OAuth )?(?:credentials|clients?|apps?))\b[^.!?]{0,55}\b(?:unsupported|(?:not|never) (?:supported|available)|cannot be used)\b|\b(?:does not support|cannot use)\b[^.!?]{0,40}\b(?:custom OAuth|own (?:OAuth )?client)/i.test(prose)) return null;
+  if (!/\b(?:use|register|create|configure|bring)\b[^.!?]{0,65}\b(?:own[^.!?]{0,45}\b(?:app|application|integration|credentials|client|authentication|registration)|custom OAuth (?:app|client|credentials)|new (?:OAuth (?:app|client)|integration|registration))\b/i.test(prose)) return null;
+  const providerSection=article.split(/^#{2,4}\s+[^\n]*(?:auth config|(?:in|on) (?:the )?Composio dashboard|troubleshoot|frequently asked|example|scopes?\s*$)/im)[0];
+  const instructions=providerSection.replace(/^`{3}[^\n]*\n[\s\S]*?^`{3}[^\n]*$/gm,'').split('\n')
+    .filter(line=>/^\s*(?:\d+[.)]|[-*])\s+[^!>]/.test(line) && !/^\s*(?:\d+[.)]|[-*])\s+(?:example|e\.g\.|(?:do not|never)\b)/i.test(line));
+  const menu=[], callbacks=new Set(), callbackFields=new Set();
+  let portal=null, integrationType='', platform='', capabilities=false;
+  for (const line of instructions) {
+    const sentence=plain(line), labels=[...line.matchAll(/\*\*([\w][\w &'’()/-]{0,55})\*\*/g)].map(m=>m[1]);
+    const navigation=/\b(?:go to|open|sign in|navigate to|visit)\b/i.test(sentence) && /\b(?:create|new|register|registration|API settings|developer (?:console|portal|dashboard))\b/i.test(sentence);
+    if (navigation && !portal) {
+      const candidates=links(line,COMPOSIO).filter(link=>{
+        const host=site(link.url.hostname);
+        if (/^composio\.(?:dev|io)$/.test(host) || /\b(?:docs?|guides?|help|blog|tutorial|example)\b/i.test(link.title+' '+link.url.pathname)) return false;
+        if (root && sameSite(link.url,root)) return true;
+        const brand=host.split('.')[0], label=link.title.toLowerCase().split(/\W+/);
+        if (normalize(brand)===normalize(toolkit.name) && label.includes(brand) && /\b(?:integrations?|apps?|settings)\b/i.test(link.title)) return true;
+        // A parent company may operate a different product's console, e.g.
+        // the Azure portal for OneDrive. Keep this a cited link for the user.
+        return /\b(?:portal|console|dashboard)\b/i.test(link.title) && label.includes(brand);
+      });
+      const selected=candidates.find(l=>/settings|portal|console|dashboard|apps|integrations/i.test(l.title)) || candidates[0];
+      if (selected) portal={...selected,source:'catalog'};
+    }
+    if (navigation && !menu.length) menu.push(...labels.filter(l=>/\b(?:new|create|registration[s]?|from scratch)\b/i.test(l)).slice(0,3));
+    const type=sentence.match(/\b(?:set|change) the (?:integration|application|app) type to (public|private|external|internal)\b/i);
+    if (type) integrationType=type[1];
+    if (/\buses capabilities instead of OAuth scopes\b/i.test(sentence)) capabilities=true;
+    if (!/\b(?:callback(?:s| URLs?)?|redirect (?:URI|URL)s?)\b/i.test(sentence) || !/\b(?:add|enter|set|paste|register)\b/i.test(sentence)) continue;
+    if (/\b(?:sample|example|illustration)\b/i.test(sentence)) continue;
+    const target=sentence.match(/\b(?:select|choose) the (Web|SPA|Single-page application|Mobile) platform\b/i);
+    if (target) platform=target[1];
+    for (const label of labels) if (/\b(?:callback|redirect|OAuth domains)\b/i.test(label)) callbackFields.add(label);
+    for (const [,value] of line.matchAll(/`(https:\/\/[^`\s]+)`/gi)) {
+      const url=publicUrl(value);
+      if (url && url.href===value && /(?:^|\.)composio\.(?:dev|io)$/.test(url.hostname) &&
+          /\/(?:oauth|auth-apps|auth)(?:\/|[-_])/i.test(url.pathname)) callbacks.add(value);
+    }
+  }
+  return {portal,menu:unique(menu),callback:callbacks.size===1?[...callbacks][0]:'',
+    callbackField:callbackFields.size===1?[...callbackFields][0]:'',integrationType,platform,capabilities};
+}
+
 function setupNote(doc,rank) {
   if (!doc) return null;
   const candidates=[];
@@ -436,7 +507,7 @@ function toolkitScopes(section='') {
   return {listed:unique(general).slice(0,6),flagRequirement};
 }
 
-function makeGuide(identity,toolkit,root,pages,managedDoc) {
+function makeGuide(identity,toolkit,root,pages,managedDoc,clientMode) {
   const name=toolkit?.name || (identity.explicit ? site(root.hostname) : identity.name);
   const domain=root ? site(root.hostname) : '';
   const verified=pages.filter(page=>page.oauth);
@@ -465,13 +536,18 @@ function makeGuide(identity,toolkit,root,pages,managedDoc) {
   const auth=toolkit?.authTypes || [];
   const oauth=auth.some(a=>/^(?:S2S_)?OAUTH(?:1|2)?(?:_USER)?$/.test(a));
   const userOauth=auth.some(a=>/^OAUTH(?:1|2)?(?:_USER)?$/.test(a));
-  const managed=userOauth && toolkit.managed==='yes';
-  const byo=userOauth && toolkit.managed==='no';
+  const offersManaged=userOauth && toolkit.managed==='yes';
+  const custom=userOauth ? customClientSetup(toolkit,root) : null;
+  const wantsOwn=clientMode==='own';
+  const managed=offersManaged && !wantsOwn;
+  const byo=userOauth && (toolkit.managed==='no' || (wantsOwn && !!custom));
   const onlyMachine=oauth && !userOauth;
-  const providerOnly=!userOauth && !!doc;
+  const providerOnly=!!doc && (!userOauth || (wantsOwn && !byo));
   const keys=auth.length>0 && auth.every(x=>/^(?:API_KEY|BEARER_TOKEN|BASIC|BASIC_WITH_JWT|NO_AUTH|NONE|BASIC_AUTH|CONNECTION_ID|CUSTOM)$/.test(x));
   const knownNonOauth=keys && !doc;
-  const portal=registrationPortal(doc,toolkit,root);
+  const discoveredPortal=registrationPortal(doc,toolkit,root);
+  const directRegistration=discoveredPortal && /\/(?:apps|applications?|integrations?|oauth)\/(?:create|new|register)\b/i.test(discoveredPortal.url.pathname);
+  const portal=directRegistration ? discoveredPortal : custom?.portal || discoveredPortal;
   const liveUrl=doc?.url.href || toolkit?.url || root?.href || undefined;
   const setupText=plain(toolkit?.section || '');
   const documentation=doc?.content || '';
@@ -481,6 +557,10 @@ function makeGuide(identity,toolkit,root,pages,managedDoc) {
   const pkceS256=hasPkce && /(?:code.challenge.method|PKCE)[^.!?]{0,95}\bS256\b|\bS256\b[^.!?]{0,95}\bPKCE\b/i.test(documentation);
   const endpoints=protocolEndpoints(doc);
   const statedWait=review?.duration || providerWait(doc);
+  function addIdentityStep() {
+    if (toolkit?.identityAction && (managed || byo)) addStep('Check which account the agent connected','Agent',
+      'Run '+toolkit.identityAction+' on the pilot connection if its permissions already allow it. Compare the returned identity with the intended account before running the customer’s workflow.',toolkit.url,catalogSource);
+  }
   let routeLabel,summary,difficulty,effort,wait,artifact;
   if (managed) {
     routeLabel='Managed OAuth'; difficulty='Low for a pilot';
@@ -491,9 +571,10 @@ function makeGuide(identity,toolkit,root,pages,managedDoc) {
     const routeSources=managedDoc?['catalog','managed']:catalogSource;
     addStep('Start a managed '+name+' connection','Developer','Choose '+name+' in Composio and select managed OAuth. Send the resulting connection link to the pilot user.',toolkit.url,routeSources);
     addStep('Consent with the pilot account','Pilot user','Use the customer account that owns the test resource. Check the permissions on the consent screen before authorizing.',liveUrl,routeSources);
+    addIdentityStep();
     addStep('Run one representative action','Developer','Use that connection for the smallest action your product promises. Record the result and any missing permission before inviting another customer.',undefined,[]);
     addBlock('The pilot cannot grant access','Ask the customer’s workspace administrator whether app installation or consent is restricted. A provider’s managed client does not override customer policy.',managedDoc?['managed']:[]);
-    if (toolkit.section.match(/own (?:.{0,40})?(?:OAuth application|app|credentials)|custom OAuth credentials/i)) {
+    if (custom) {
       const start=portal?'Start custom registration at '+portal.url.hostname+portal.url.pathname+'. ':'Read the developer-owned setup in the toolkit guide. ';
       addBlock('Your own brand or different permissions are required',start+'Registering a separate client changes who manages credentials and may change review requirements.',unique([...catalogSource,portal?.source]));
     }
@@ -502,15 +583,31 @@ function makeGuide(identity,toolkit,root,pages,managedDoc) {
     difficulty='Developer setup required'; effort='30–90 min · planning estimate';
     wait=statedWait && !review?.listing ? statedWait+' · provider estimate, confirm your route' :
       review?.listing && statedWait?'Pilot wait unconfirmed':'No verified review timeline';
-    summary=byo?'Register a '+name+' client, then put its credentials into a custom Composio auth config. The toolkit lists OAuth without a managed client.':
-      'The provider documents an OAuth flow. Start with its developer registration process; a compatible Composio OAuth route has not been established by this lookup.';
+    summary=byo?'Register a '+name+' client under your organization and use it in a custom Composio auth config. '+
+      (offersManaged?'This gives your team control of the client even though Composio also offers managed OAuth.':toolkit.managed==='no'?'The toolkit lists OAuth without a managed client.':'The toolkit documents custom credentials.'):
+      'The provider documents an OAuth flow. Start with its developer registration process. The sources checked here do not establish whether Composio accepts your own client.';
     const registration=portal?'Open '+portal.url.hostname+portal.url.pathname+' and choose the workspace that should own the integration. Look for OAuth client registration.':
       'Choose the workspace that should own the integration. Look for OAuth app or client registration and check what can be tested before requesting distribution.';
-    addStep(portal?'Open '+name+' developer settings':'Open the provider’s developer setup','Developer',registration,portal?.url.href || liveUrl,portal?[portal.source]:(byo?catalogSource:providerSource));
-    if (hasCallback) addStep('Register the callback','Developer','Copy the redirect URI from the integration configuration into the provider’s authorized callbacks. Verify the full scheme, hostname and path before saving.',liveUrl,sources);
+    const path=custom?.menu.length ? 'Choose '+custom.menu.join(' → ')+(custom.portal?' in '+custom.portal.title:'')+'. Use the account that should own the client.' : registration;
+    addStep(portal?'Open '+name+' developer settings':'Open the provider’s developer setup','Developer',path,portal?.url.href || liveUrl,unique([...(portal?[portal.source]:(byo?catalogSource:providerSource)),custom?.menu.length?'catalog':null]));
+    if (byo && (custom?.integrationType || custom?.capabilities)) {
+      const settings=[custom.integrationType?'Choose '+custom.integrationType+' as the integration type.':'',custom.capabilities?'Select only the capabilities needed for the pilot action. '+name+' configures permissions as integration capabilities.':''];
+      addStep('Choose the integration settings','Developer',settings.filter(Boolean).join(' '),custom.portal?.url.href || toolkit.url,catalogSource);
+    }
+    if (hasCallback) {
+      const callback=byo && custom?.callback;
+      const wording=callback?'Enter '+callback+' in '+(custom.callbackField || 'the provider’s authorized redirect URI field')+'. '+
+        (custom.platform?'Select the '+custom.platform+' platform. ':'')+'Check that it matches the redirect URI in your Composio auth config.':
+        'Copy the redirect URI from the integration configuration into the provider’s authorized callbacks. Verify the full scheme, hostname and path before saving.';
+      addStep('Register the callback','Developer',wording,callback?toolkit.url:liveUrl,callback?catalogSource:sources);
+    }
     if (byo) addStep('Create a custom auth config','Developer','Select '+name+' and OAuth in Composio, then use the credentials from your own registered app. Keep the client secret on the server.',toolkit.url,catalogSource);
     if (endpoints.length) addStep('Wire the documented OAuth endpoints','Developer','Use the request paths or URLs in the setup notes below. For a relative path, confirm the API host or customer instance in the provider documentation.',doc.url.href,providerSource);
-    addStep('Connect a test account','Pilot user','Authorize the smallest useful permission set and try one real action. Keep the test result separate from permission to distribute to other organizations.',liveUrl,sources);
+    addStep('Connect a test account','Pilot user','Authorize the smallest permission set that the pilot needs. Record which account granted consent.',liveUrl,sources);
+    addIdentityStep();
+    addStep('Run one representative action','Developer','Use the test connection for the action you promised the customer. Record the result before inviting another organization.',undefined,[]);
+    if (review) addStep('Check review for the intended audience','Developer',[review.body,'Record which rule applies to your pilot and which applies to launch.'].filter(Boolean).join(' '),review.page.url.href,[reviewId]);
+    else addStep('Confirm who can install the client','Developer','Record whether the first tester is in your workspace or a customer’s. Before inviting an external organization, ask the provider whether that audience or those permissions trigger review.',doc?.url.href || root?.href,[]);
     if (hasPkce) addBlock('Check the PKCE settings',pkceS256?'The provider documents the S256 challenge method for PKCE. Check whether your client type requires it and preserve the verifier until the code exchange.':'The provider mentions PKCE. Confirm which client types require it and support its challenge flow when applicable.',providerSource);
     addBlock('Public distribution is a separate decision','Look up the provider’s publishing or review policy for this client type before promising a public launch date.',liveUrl?sources:[]);
   } else if (knownNonOauth || onlyMachine) {
@@ -521,6 +618,10 @@ function makeGuide(identity,toolkit,root,pages,managedDoc) {
     addStep('Inspect the supported connection method','Developer','Open Authentication Details and decide whether the listed method satisfies your customer’s connection requirements.',toolkit.url,catalogSource);
     addStep('Confirm delegated access with the provider','Provider support','If customers must grant scoped consent, ask whether external developers can register an OAuth client. Request the registration documentation or partner eligibility rules.',root?.href,catalogSource);
     addBlock('A credential is not evidence of delegated consent','A personal or service credential can enable an integration without providing a customer OAuth grant. Establish the account ownership and revocation model before shipping.',catalogSource);
+  } else if (userOauth && wantsOwn) {
+    routeLabel='Developer-owned route to confirm';difficulty='Registration unconfirmed';effort='Estimate pending registration evidence';wait='No verified review timeline';
+    summary=name+' lists OAuth'+(offersManaged?' and offers a managed client':'')+'. Its sources do not establish how to configure a developer-owned OAuth client for this toolkit.';
+    addStep('Confirm custom OAuth availability','Developer','Check the toolkit’s auth config for a developer-owned OAuth option and request the provider’s registration instructions before creating credentials.',toolkit.url,catalogSource);
   } else if (userOauth) {
     routeLabel='OAuth route to confirm';difficulty='Managed status unclear';effort='Estimate pending route';wait='No verified review timeline';
     summary=name+' lists OAuth. The available sources do not specify whether Composio supplies a managed client for this toolkit.';
@@ -552,26 +653,36 @@ function makeGuide(identity,toolkit,root,pages,managedDoc) {
     const duration=review.duration?(review.listing?'The listed publishing-review estimate is ':'The provider’s review estimate is ')+review.duration+'. Match this to your intended distribution.':'';
     addBlock(managed?'Review for a developer-owned client':review.listing?'Public listing review':'Review by distribution route',[review.body,duration].filter(Boolean).join(' '),[reviewId]);
   }
-  if (userOauth || providerOnly) {
+  if (managed || byo || providerOnly) {
     if (scopeInfo.listed.length) addBlock('Map the pilot action to its permissions','The toolkit’s scope documentation lists '+scopeInfo.listed.join(', ')+'. Check the exact action and the permissions offered on consent before choosing scopes.',catalogSource);
     if (scopeInfo.flagRequirement) {
       const {feature,permission}=scopeInfo.flagRequirement;
       addBlock('A permission tied to one feature','Enabling '+feature+' requires '+permission+'. Check this requirement only if the pilot uses that feature.',catalogSource);
     }
-    const requirements=['Pilot action:','Permission required by that action:','Customer account or workspace:','Resource to test:'];
-    if (!managed && hasCallback) requirements.push('Exact redirect URI from this auth configuration:');
+    const registering=byo || providerOnly;
+    const requirements=registering?['Provider: '+name,'Registration owner:',...(portal?['Registration portal: '+portal.url.href]:[]),
+      ...(custom?.menu.length?['Registration controls: '+custom.menu.join(' → ')]:[]),
+      ...(custom?.integrationType?['Integration type: '+custom.integrationType]:[]),
+      ...(custom?.platform?['Redirect platform: '+custom.platform]:[]),
+      'Pilot action:','Minimum '+(custom?.capabilities?'capabilities':'permissions')+' needed for the pilot:','Tester account or workspace:','Resource to test:']:
+      ['Pilot action:','Permission required by that action:','Customer account or workspace:','Resource to test:'];
+    if (registering && hasCallback) requirements.push('Exact redirect URI from this auth configuration: '+(byo && custom?.callback || ''));
     if (!managed && endpoints.length) requirements.push('Documented requests:',...endpoints);
+    if (registering) requirements.push('Intended audience (own workspace or external customer):','Data the app needs and why:',
+      review?'Provider review policy: '+review.page.url.href:'Provider review or approval for that audience: confirm with the provider.');
+    if (toolkit?.identityAction && (managed || byo)) requirements.push('Agent identity check after consent: '+toolkit.identityAction);
     requirements.push('Consent owner:','Test result:');
-    artifact={title:'Pilot handoff',text:requirements.join('\n')};
+    artifact={title:registering?'OAuth registration worksheet':'Pilot handoff',text:requirements.join('\n')};
     openQuestions.push('Does the customer require an administrator to consent to this specific permission set?');
     openQuestions.push('Does this connection support the exact action, account type, and permissions your pilot needs? Verify with a real action.');
     openQuestions.push(statedWait && !managed ? 'Does the provider’s published review window apply to your distribution route?' : 'The sources checked here do not establish an approval duration for this use case.');
   } else openQuestions.push('Can an external developer register an OAuth client for this product and distribution model?');
   if (!doc && !knownNonOauth) openQuestions.push('Provider-side registration requirements were not independently confirmed from public developer documentation.');
-  return {id:identity.explicit?domain:identity.slug,name,domain,mode:'live',asOf:new Date().toISOString().slice(0,10),routeLabel,summary,difficulty,effort,wait,next:steps[0],steps,blockers,artifact,evidence,openQuestions};
+  const lookup=offersManaged && custom ? {query:toolkit.slug,clientMode:managed?'managed':'own',availableClientModes:['managed','own']} : null;
+  return {id:identity.explicit?domain:identity.slug,name,domain,mode:'live',asOf:new Date().toISOString().slice(0,10),routeLabel,summary,difficulty,effort,wait,next:steps[0],steps,blockers,artifact,evidence,openQuestions,...(lookup?{lookup}:{})};
 }
 
-export async function research(query,{fetcher=fetch,onProgress=()=>{}}={}) {
+export async function research(query,{fetcher=fetch,onProgress=()=>{},clientMode='managed'}={}) {
   const identity=inputIdentity(query);
   const read=createReader(fetcher);
   onProgress('Checking Composio’s authentication catalog');
@@ -593,5 +704,5 @@ export async function research(query,{fetcher=fetch,onProgress=()=>{}}={}) {
   const managedPromise=toolkit?.managed==='yes' ? read(COMPOSIO+'/toolkits/managed-auth.md',3200) : Promise.resolve(null);
   const [pages,managed]=await Promise.all([publicPages(root ? new URL(root.origin) : null,identity.url || root,toolkit,read),managedPromise]);
   onProgress('Checking the route, handoffs and open questions');
-  return makeGuide(identity,toolkit,root,pages,typeof managed==='string' && /managed OAuth/i.test(managed));
+  return makeGuide(identity,toolkit,root,pages,typeof managed==='string' && /managed OAuth/i.test(managed),clientMode);
 }
