@@ -35,9 +35,17 @@ Open http://127.0.0.1:4173. Run `npm test` for the regression suite and `npm run
 
 The regression suite covers provider identity, mixed authentication methods, private inputs, unavailable sources, shared snapshots, decompression limits, joined requests and optional Azure fallback. Desktop and mobile browser checks exercise scenario switching, copy, history, live progress and shared snapshots.
 
-Public documents can be unavailable, stale or gated. The research path depends on Composio, Wikidata and the public Jina reader. Broad name discovery may require an official domain to disambiguate. Automatic discovery does not establish a completed OAuth connection or provider approval. Estimated setup effort is a planning estimate. A real project, customer account and consent are needed to finish the authenticated checks recorded in the field notes.
+Public documents can be unavailable, stale or gated. The research path depends on Composio, Wikidata, the public Jina reader and a backup Markdown reader. Broad name discovery may require an official domain to disambiguate. Automatic discovery does not establish a completed OAuth connection or provider approval. Estimated setup effort is a planning estimate. A real project, customer account and consent are needed to finish the authenticated checks recorded in the field notes.
 
 The live service caches documented results in memory for four hours and joins concurrent lookups. Cache and concurrency bounds apply per Worker instance. Shared fragments are editable snapshots and should be assessed with their linked sources and date. This take-home demonstrates a focused slice and is not a production credential manager.
+
+## Documentation
+
+- [User guide and reviewer walkthrough](docs/user-guide.md)
+- [Provider setup and validation](docs/provider-validation.md)
+- [Research architecture and evidence](docs/research-architecture.md)
+- [Development and operations](docs/development.md)
+- [Field notes](docs/field-notes.md) and [model notes](docs/model-notes.md)
 
 ## Deployment
 
