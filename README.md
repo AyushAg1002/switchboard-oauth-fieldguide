@@ -1,10 +1,10 @@
 # Switchboard
 
-[Open the OAuth field guide](https://switchboard-oauth-fieldguide.ayush-agarwal542904.chatgpt.site)
+[Open the OAuth field guide](https://switchboard-oauth-fieldguide.vercel.app) · [Source repository](https://github.com/AyushAg1002/switchboard-oauth-fieldguide)
 
 Switchboard helps an agent builder plan a first customer connection. Enter an app name or its official website to see who owns the next step, how much work to budget and what could delay the pilot. When public sources leave OAuth eligibility or review time unresolved, the guide identifies what to check before promising a date.
 
-To try it, search for `GitHub` by name. Read **Next action**, follow a numbered source, then choose **Register my own client** where offered to see how the registration work changes. For a reviewed example, open Slack and switch from posting a weekly update to listening for new messages. The managed app and the pilot test both change. [Reviewer walkthrough](docs/user-guide.md)
+To try a live lookup outside the reviewed library, enter `GitHub` or another app's official website. Read **Next action**, follow a numbered source, then choose **Register my own client** where offered. Open **Share guide** and copy the link to see the same findings in a fresh browser. For a reviewed example, switch Slack from posting a weekly update to listening for new messages. The managed app and pilot test both change. [Reviewer walkthrough](docs/user-guide.md)
 
 ## Run locally
 
@@ -19,28 +19,22 @@ Open http://127.0.0.1:4173. Run `npm test` for the regression suite and `npm run
 
 ## Product decisions
 
-- Start with the next action and its owner. Keep hands-on estimates separate from provider approval waits.
-- Check the managed Composio route before asking a developer to register an OAuth client.
-- Show scope and distribution choices where they change what the developer can ship. A registered provider app can serve many users, each with an independent connection and consent.
-- Offer an editable pilot or registration worksheet. Copy the draft to send your edits. The guide link preserves the sourced version.
-- Keep dated evidence beside instructions. Setup observations, documented requirements and unresolved questions have separate labels.
-- Share the selected use case in the current reviewed library, or share a dated snapshot of a live result. A snapshot encodes the public findings in the URL fragment, compresses them where supported and opens without another research request.
+- Review six scenarios across three providers in depth. Slack tests sender identity and incoming events, Drive tests how much customer data a grant exposes, and Shopify tests the difference between one merchant and a public listing.
+- Start with the next action and its owner. Check whether Composio supplies a suitable client before asking the developer to register one. A single provider app can serve many users, each with their own consent and connection.
+- Separate hands-on effort from approval waits. Date each guide and label what was tested, documented or left open.
+- Make the handoff portable. Copy an edited worksheet to send your pilot details. Share a guide link to send the reviewed scenario or a dated snapshot of live findings.
 
 ## How live research works
 
-`core/research.mjs` reads the current Composio catalog, resolves the provider and follows official public developer documents through a public document reader. Discovery has request, byte and time limits. Unconfirmed providers produce a guide with the specific unanswered question and a next action. An interpretable sentence ranker, trained with Azure Sol labels, prioritizes short setup instructions from newly fetched provider documentation. Its weights run locally inside the public service. The same schema supports a larger reviewed library. See [model notes](docs/model-notes.md) for the small training and holdout experiment.
+The hosted research agent looks up the current Composio toolkit, resolves the publisher and follows official developer documents. Rules choose the client route and assemble the guide from the evidence found. A small sentence ranker trained with Azure Sol labels can surface a setup instruction from a newly fetched page. These steps run without a model API key. If only the Composio catalog is cited, check the provider's registration and review rules before committing to a launch date. [Research architecture](docs/research-architecture.md) · [Model and holdout](docs/model-notes.md)
 
-`core/synthesis.mjs` optionally uses Azure to select and order existing sourced actions. It cannot introduce new claims, links or approval estimates. Local operators can supply `FIELDGUIDE_AZURE_ENDPOINT`, `FIELDGUIDE_AZURE_KEY`, `FIELDGUIDE_AZURE_MODEL` and `FIELDGUIDE_CALL_LIMIT` through the process environment. The local default is eight reserved calls per server process. Zero disables calls. Public deployment can research without these credentials.
+Local operators can optionally enable Azure to prioritize existing sourced actions. The service validates the model's selections and keeps the original guide if the call fails. [Optional Azure setup and call cap](docs/development.md#optional-azure-review-in-the-local-server)
 
 ## Validation and boundaries
 
-[Field notes](docs/field-notes.md) describe the live checks, corrections and account handoffs. The examples cover Slack sender identity and message triggers, selected-file versus whole-Drive access, and Shopify custom versus public distribution. Live probes also covered Linear, Asana, Firecrawl and Mastodon developer documentation.
+Slack returned HTTP 200 to a signed-out token check with `ok: false` in the body. Its guide now asks the agent to match the workspace and user IDs on an authorized connection before testing a post or event. The developer registers the client when needed, the customer grants access, and the provider decides approval. The field notes record which parts of those handoffs were exercised. [Field notes and setup attempts](docs/field-notes.md)
 
-The regression suite covers provider identity, mixed authentication methods, private inputs, unavailable sources, shared snapshots, decompression limits, joined requests and optional Azure fallback. Desktop and mobile browser checks exercise scenario switching, copy, history, live progress and shared snapshots.
-
-Public documents can be unavailable, stale or gated. The research path depends on Composio, Wikidata, the public Jina reader and a backup Markdown reader. Broad name discovery may require an official domain to disambiguate. Automatic discovery does not establish a completed OAuth connection or provider approval. Estimated setup effort is a planning estimate. A real project, customer account and consent are needed to finish the authenticated checks recorded in the field notes.
-
-The live service caches documented results in memory for four hours and joins concurrent lookups per Worker instance. Anyone with a live snapshot link can forward it or edit the encoded findings. Check its sources and date before acting. Credentials, consent and provider submissions stay in the developer’s own tools.
+Ambiguous names may need an official domain. Gated, unavailable or missed provider pages can leave requirements unresolved. Live findings can be cached for four hours. Snapshot recipients can forward or edit the encoded findings, so check the sources and date before acting. Keep credentials in your own tools.
 
 ## Documentation
 
@@ -52,4 +46,4 @@ The live service caches documented results in memory for four hours and joins co
 
 ## Deployment
 
-`scripts/build.mjs` bundles the React client, local fonts and research backend into `dist/server/index.js`, a Cloudflare-compatible ES module. The source includes the Sites hosting identity in `.openai/hosting.json`. No provider credential is included in the client or deployment archive.
+The public demo uses Vercel. `vercel.json` builds the browser assets with `node scripts/build.mjs --vercel` and serves the live research endpoint from `api/research.mjs`. The same repository also supports the existing Cloudflare-compatible Worker build with `npm run build`.

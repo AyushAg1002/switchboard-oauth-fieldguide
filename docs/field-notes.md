@@ -1,6 +1,6 @@
 # Field notes
 
-Reviewed December 4–5, 2026. Each example follows one customer to a first usable connection. Estimated effort assumes the developer already has the relevant accounts and project permissions. It excludes building the underlying product and time spent waiting on someone else.
+Reviewed December 4–6, 2026. Each example follows one customer to a first usable connection. Estimated effort assumes the developer already has the relevant accounts and project permissions. It excludes building the underlying product and time spent waiting on someone else.
 
 | Check | Observation | Change to the guide |
 | --- | --- | --- |
@@ -31,3 +31,7 @@ The Web Picker configuration for private files needs a project number, a restric
 - A TOML parser accepted the public Shopify guide's subscription block and recovered all three documented topics and its placeholder HTTPS URI. A developer must replace the endpoint, implement the handlers and verify subscription and delivery. Shopify notes that a CLI-triggered test event alone does not prove a subscription exists. [Shopify webhook setup](https://shopify.dev/docs/apps/build/compliance/privacy-law-compliance)
 
 Separate Azure Sol workers reviewed the six scenarios by provider. Their suggestions became a read-only Slack grant lookup, a two-private-file test for the Picker-to-Composio handoff, and the verified Shopify configuration fragment. The Drive test explicitly uses the same Google client and user for browser authorization and the backend connection. The pass condition is that only the selected file becomes readable through Composio. [Google browser token flow](https://developers.google.com/identity/oauth2/web/guides/use-token-model) · [Picker setup](https://developers.google.com/workspace/drive/picker/guides/web-picker)
+
+## An unfamiliar app in the hosted service
+
+On December 6, we supplied Twitch's official app-registration URL to the public research endpoint. It streamed a managed connection guide backed by Composio's toolkit. A second request for a developer-owned client returned **Confirm custom OAuth availability** and **No verified review timeline**. Neither result cited the supplied Twitch page. Reading it directly showed that the developer needs a verified email address and two-factor authentication before registering the app. Both prerequisites were missing from the guide. Provider approval for a particular distribution model remains a separate question. [Twitch registration](https://dev.twitch.tv/docs/authentication/register-app/) · [Composio Twitch toolkit](https://docs.composio.dev/toolkits/twitch)
